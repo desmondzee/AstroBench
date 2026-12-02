@@ -44,7 +44,7 @@ nobody can dismiss a winner as a cheat.
 | Decision | Choice |
 |---|---|
 | Unit of comparison | **Model** (folders and leaderboard rows are per model) |
-| Harness | **Devin CLI (Cognition) for every model, out of the box** (decided 2026-12-02 — one subscription gives access to Anthropic, OpenAI, Google, Cognition and open models). Model chosen with `--model`; run with `-p`/`--prompt-file`, `--permission-mode dangerous`, `--export` (ATIF transcript). No custom tools, system prompts or MCP servers. *(My call)* highest reasoning setting the CLI exposes per model, recorded in `run.json`. **Must verify first:** that Devin CLI can load image files into the model — the benchmark depends on agents looking at their own intermediates. |
+| Harness | **Devin CLI (Cognition) for every model, out of the box** (decided 2026-12-02 — one subscription gives access to Anthropic, OpenAI, Google, Cognition and open models). Model chosen with `--model`; run with `-p`/`--prompt-file`, `--permission-mode dangerous`, `--export` (ATIF transcript). No custom tools, system prompts or MCP servers. Effort is part of the Devin model id; **round 1 runs at medium effort** (decided 2026-12-02). Image viewing verified in the container for SWE-2.1, Opus 5.5, Kimi K3.1 Pro and GPT-6 Sol (spike notes, 2026-12-02). |
 | Billing | **Devin/Windsurf subscription, not API keys** (decided). Login once in a container with `devin auth login --force-manual-token-flow`; credentials persisted in a Docker volume. Usage is credit/ACU-metered — the leaderboard shows credits used (from `/usage` or the transcript) and an **estimated API-equivalent cost**, labelled as estimates. |
 | Rate limits | *(My call)* The time cap counts **active** time. If a run hits a subscription/credit limit it pauses and resumes after the reset; pauses are logged in `run.json`. Infrastructure failures (container crash, auth expiry) get one clean re-run; model failures (crash in its own code, no `final.png`) count as DNF. |
 | Starting point | **Raw light frames + calibration frames** (darks, flats where they exist, bias) |
@@ -166,8 +166,11 @@ instruction makes this rare: agents must submit something for all five.)
   the same session (`-r <session>` / `-c`) with a fixed, logged nudge ("continue; all five
   `final.png` files are required") — same text for every model, count recorded.
 - The runner copies outputs + transcript into `agent_eval/<model>/` and writes `run.json`.
-- Round-1 models: a configurable list picked from `devin models list` — e.g. the top Anthropic,
-  OpenAI, Google and Cognition models, optionally one open model (Kimi/GLM/DeepSeek).
+- Round-1 models (decided 2026-12-02): `claude-opus-5-5-medium`, `kimi-k3-1-pro-medium` (Kimi flagship),
+  and OpenAI "Sol" at medium (exact id being confirmed: `gpt-6-sol-medium` vs `gpt-6-2-astra-medium`).
+- Docker host: Brev boxes `watson`/`jarvis` (DGX Spark, aarch64). Work happens only inside a clone of
+  the repo there; workspaces under `<repo>/runs/` (gitignored); containers mount only their workspace.
+  Containers get 8 vCPU / 32 GB.
 
 ## 7. Honesty check (pass/fail gate)
 
