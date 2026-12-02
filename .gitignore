@@ -1,0 +1,10 @@
+# raw data pulled from Drive / packed dataset (published on Hugging Face instead)
+/data/raw/
+/data/packed/
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# misc
+.DS_Store
