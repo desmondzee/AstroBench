@@ -64,3 +64,15 @@ def test_load_targets_rejects_duplicate_slugs(tmp_path):
     with pytest.raises(ValueError, match="duplicate slug"):
         load_targets(_write(tmp_path, text))
 
+
+
+def test_repo_targets_toml_has_the_five_targets_with_relative_paths():
+    targets, calib = load_targets(REPO / "data" / "targets.toml")
+    assert [t.slug for t in targets] == ["california", "eagle", "pleiades", "m82", "ring"]
+    paths = [p for t in targets for d in (t.lights, t.flats) for ps in d.values() for p in ps]
+    paths += [p for ps in calib.darks.values() for p in ps] + list(calib.bias)
+    assert paths
+    for p in paths:
+        assert not p.startswith("/"), p
+        assert ".." not in Path(p).parts, p
+    assert set(calib.darks) == {"30s", "60s", "90s", "120s", "180s", "300s"}
