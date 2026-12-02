@@ -1,0 +1,66 @@
+from pathlib import Path
+
+import pytest
+
+from astrobench.targets import load_targets
+
+REPO = Path(__file__).resolve().parents[1]
+
+EXAMPLE = """\
+[[target]]
+slug = "eagle"
+name = "Eagle Nebula (M16)"
+exclude = []
+[target.lights]
+L = "Eagle Nebula/subs/2025-06-27/L"
+[target.flats]
+
+[calibration]
+bias = "Calibration/Bias"
+[calibration.darks]
+"120s" = "Calibration/Darks/120"
+"""
+
+
+def _write(tmp_path: Path, text: str) -> Path:
+    p = tmp_path / "targets.toml"
+    p.write_text(text)
+    return p
+
+
+def test_load_targets_parses_targets_and_calibration(tmp_path):
+    targets, calib = load_targets(_write(tmp_path, EXAMPLE))
+    assert targets[0].slug == "eagle" and targets[0].name == "Eagle Nebula (M16)"
+    assert targets[0].lights == {"L": ["Eagle Nebula/subs/2025-06-27/L"]}
+    assert targets[0].flats == {} and targets[0].exclude == ()
+    assert calib.darks == {"120s": ["Calibration/Darks/120"]}
+    assert calib.bias == ["Calibration/Bias"]
+
+
+def test_load_targets_accepts_lists_for_lights_and_calibration(tmp_path):
+    text = """\
+[[target]]
+slug = "ring"
+name = "Ring Nebula (M57)"
+exclude = ["*(2).fits"]
+[target.lights]
+H = ["a/H", "b/H"]
+
+[calibration]
+bias = ["bias1", "bias2"]
+[calibration.darks]
+"300s" = ["d1", "d2"]
+"""
+    targets, calib = load_targets(_write(tmp_path, text))
+    assert targets[0].lights == {"H": ["a/H", "b/H"]}
+    assert targets[0].flats == {}
+    assert targets[0].exclude == ("*(2).fits",)
+    assert calib.darks == {"300s": ["d1", "d2"]}
+    assert calib.bias == ["bias1", "bias2"]
+
+
+def test_load_targets_rejects_duplicate_slugs(tmp_path):
+    text = EXAMPLE.replace("[calibration]", '[[target]]\nslug = "eagle"\nname = "again"\n[target.lights]\nL = "x"\n\n[calibration]')
+    with pytest.raises(ValueError, match="duplicate slug"):
+        load_targets(_write(tmp_path, text))
+
