@@ -1,11 +1,11 @@
 # AstroBench — design
 
-Date: 2026-12-02 · Status: draft for approval
+Date: 2026-12-02 · Status: approved 2026-12-02
 
 ## 1. Intent
 
-AstroBench is a public, vibes-first **agentic** benchmark. Frontier models, each running in its
-provider's own out-of-the-box agent harness, get raw astrophotography data from a real amateur rig
+AstroBench is a public, vibes-first **agentic** benchmark. Frontier models, all running in the same
+stock agent harness (Cognition's Devin CLI, v1), get raw astrophotography data from a real amateur rig
 (light frames + calibration frames) and must turn it into the best finished image they can —
 calibration, stacking, colour, stretch, finishing — using Python only. The public judges the
 results by **blind pairwise voting** on a lean website. A pass/fail **honesty check** disqualifies
@@ -28,7 +28,7 @@ nobody can dismiss a winner as a cheat.
 
 ### Non-goals (v1)
 - Objective image-quality metrics as a ranking signal (SNR/FWHM etc. may appear as trivia at most).
-- Neutral/shared harness; open-weight models (no official harness) — later, labelled separately.
+- Provider-native harnesses (Claude Code, Codex, Gemini CLI) — possible later as a separate "native harness" track.
 - Planetary (Jupiter, lucky imaging) and the eclipse — different technique, a separate benchmark later.
 - Public submission of runs by third parties.
 - Logins/accounts.
@@ -44,9 +44,9 @@ nobody can dismiss a winner as a cheat.
 | Decision | Choice |
 |---|---|
 | Unit of comparison | **Model** (folders and leaderboard rows are per model) |
-| Harness | **Provider's own, out of the box**: Claude Code (Claude), Codex CLI (OpenAI), Gemini CLI (Google). No custom tools, system prompts or MCP servers. *(My call)* the one non-default: **reasoning/effort set to the highest level the harness offers** for that model — each lab's best foot forward — recorded in `run.json`. |
-| Billing | **Subscription logins, not API credits** (decided): Claude Pro/Max (`claude setup-token` for headless), ChatGPT login for Codex, Google login for Gemini CLI. Leaderboard shows **estimated API-equivalent cost** from token usage, labelled as an estimate. |
-| Rate limits | *(My call)* The time cap counts **active** time. If a run hits a subscription usage limit it pauses and resumes after the reset; pauses are logged in `run.json`. Infrastructure failures (container crash, auth expiry) get one clean re-run; model failures (crash in its own code, no `final.png`) count as DNF. |
+| Harness | **Devin CLI (Cognition) for every model, out of the box** (decided 2026-12-02 — one subscription gives access to Anthropic, OpenAI, Google, Cognition and open models). Model chosen with `--model`; run with `-p`/`--prompt-file`, `--permission-mode dangerous`, `--export` (ATIF transcript). No custom tools, system prompts or MCP servers. *(My call)* highest reasoning setting the CLI exposes per model, recorded in `run.json`. **Must verify first:** that Devin CLI can load image files into the model — the benchmark depends on agents looking at their own intermediates. |
+| Billing | **Devin/Windsurf subscription, not API keys** (decided). Login once in a container with `devin auth login --force-manual-token-flow`; credentials persisted in a Docker volume. Usage is credit/ACU-metered — the leaderboard shows credits used (from `/usage` or the transcript) and an **estimated API-equivalent cost**, labelled as estimates. |
+| Rate limits | *(My call)* The time cap counts **active** time. If a run hits a subscription/credit limit it pauses and resumes after the reset; pauses are logged in `run.json`. Infrastructure failures (container crash, auth expiry) get one clean re-run; model failures (crash in its own code, no `final.png`) count as DNF. |
 | Starting point | **Raw light frames + calibration frames** (darks, flats where they exist, bias) |
 | Allowed tooling | Anything installable with pip/uv (incl. downloaded ML models). **No** standalone astro apps (Siril, PixInsight, ASTAP, GraXpert app, DSS) and **no** system package managers (apt/brew). |
 | Internet | **Allowed** (docs, catalogues, astrometry.net API, pip). |
@@ -67,10 +67,11 @@ leaderboards people actually follow (LMArena vision/image arenas, Design Arena, 
 the gate covers the one thing votes can't detect.
 
 **Harness.**
-(A) **provider's own harness, labelled by model** — chosen; (B) one open harness (e.g. OpenCode) for
-all; (C) our own minimal harness with a fixed `view_image`. A is closest to "what you'd actually get"
-and needs no harness code; it confounds model with harness and each harness resizes images
-differently — accepted and stated on the About page.
+(A) provider's own harness per model (initially chosen); (B) **one stock harness for all models —
+Devin CLI** — chosen 2026-12-02; (C) our own minimal harness with a fixed `view_image`. B wins on
+practicality (one subscription, one login, one transcript format) and is also the cleaner
+model-vs-model comparison: same tools, same image handling for everyone. Cost: it's not each lab's
+own harness, and Devin CLI's image support is undocumented — verified before anything else.
 
 **Starting point.**
 (i) **Raw subs + calibration** — chosen; (ii) photographer's existing per-filter stacks. (i) is what
@@ -81,7 +82,7 @@ flats); cost is GB-scale data, long runs and DNFs, which are shown publicly as c
 
 ```
 HF dataset (CC-BY-4.0) ──► isolated run (container) ──► agent_eval/<model>/<target>/
-   raw lights + calib          provider harness              final.png, notes.md, log, run.json
+   raw lights + calib          Devin CLI                     final.png, notes.md, log, run.json
                                     │                                   │
                                     ▼                                   ▼
                            honesty check (pass/fail) ──► publish step ──► site (Vercel)
@@ -150,21 +151,23 @@ instruction makes this rare: agents must submit something for all five.)
 
 ### Running (v1, by us)
 - **Runner script, not T3 threads** (decided): T3 adds its own tools/instructions to agents; the
-  runner launches the stock CLIs on subscription logins.
+  runner launches the stock Devin CLI on a subscription login.
 - One run = one model × all 5 targets, in one harness session, in its own
-  **container** (Docker) with: the harness CLI installed, subscription credentials mounted/injected
-  (Claude `setup-token` OAuth token, Codex `auth.json`, Gemini OAuth creds), network on,
+  **container** (Docker) with: Devin CLI installed, the logged-in credentials volume mounted,
+  Python + uv available, network on,
   only an empty workspace + `instruction.md` + `data.md` mounted. Same CPU/RAM limits for all (e.g.
   8 vCPU / 32 GB, no GPU — builder to confirm sizing against the largest target).
   A plain temp directory on the host is not isolation: harnesses can read the rest of the disk,
   including other models' outputs.
-- Harness invoked non-interactively in its auto-approve mode (`claude -p`, `codex exec`,
-  `gemini -p` or current equivalents). If the harness exits early (e.g. a non-interactive session
+- Devin CLI invoked non-interactively: `devin --model <m> --permission-mode dangerous
+  --respect-workspace-trust false --export <log> --prompt-file instruction.md -p` (exact flags
+  confirmed during the spike). If it exits early (e.g. a non-interactive session
   ends after one turn, or a usage limit is hit) before all five images exist, the runner resumes
-  the same session (`--resume`/equivalent) with a fixed, logged nudge ("continue; all five
+  the same session (`-r <session>` / `-c`) with a fixed, logged nudge ("continue; all five
   `final.png` files are required") — same text for every model, count recorded.
 - The runner copies outputs + transcript into `agent_eval/<model>/` and writes `run.json`.
-- Round-1 models: one per provider, decided by available subscriptions (config, not design).
+- Round-1 models: a configurable list picked from `devin models list` — e.g. the top Anthropic,
+  OpenAI, Google and Cognition models, optionally one open model (Kimi/GLM/DeepSeek).
 
 ## 7. Honesty check (pass/fail gate)
 
@@ -210,7 +213,7 @@ Pages:
   (single raw sub, auto-stretched → model's final); credit to the photographer.
 - **`/runs/[model]/[target]`** — the agent's `notes.md`, its intermediates, the transcript (collapsed),
   cost/time. (Replays: simple rendered transcript in v1, no animation.)
-- **`/about`** — method, the exact `instruction.md`, rules, harness caveat, honesty check, data
+- **`/about`** — method, the exact `instruction.md`, rules, harness note (all models via Devin CLI), honesty check, data
   link + CC-BY credit, licence, how to cite.
 
 Data/infra:
