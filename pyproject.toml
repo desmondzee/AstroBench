@@ -1,0 +1,31 @@
+[project]
+name = "astrobench"
+version = "0.1.0"
+description = "AstroBench: agentic astrophotography benchmark — data packaging and Devin runner"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "astropy>=8.0.3",
+    "huggingface-hub>=2.5.0",
+    "numpy>=2.5.5",
+    "pypng>=0.20220715.0",
+]
+
+[project.scripts]
+astrobench = "astrobench.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/astrobench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
