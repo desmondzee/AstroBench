@@ -12,8 +12,12 @@ USER agent
 ENV HOME=/home/agent \
     PATH=/home/agent/.local/bin:/home/agent/.devin/bin:$PATH
 
+# The Devin installer ends by running `devin setup` (interactive login), which fails in a
+# non-interactive build; the install itself has succeeded by then, so verify the binary instead.
+# Login happens later, once, into a Docker volume (see login.md).
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
- && curl -fsSL https://cli.devin.ai/install.sh | bash
+ && (curl -fsSL https://cli.devin.ai/install.sh | bash </dev/null || true) \
+ && devin --version
 
 WORKDIR /workspace
 CMD ["sleep", "infinity"]
