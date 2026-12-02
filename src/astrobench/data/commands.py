@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 
 DEFAULT_CONFIG = Path("data/targets.toml")
+DEFAULT_REPO = "akoniti/astrobench"
 
 
 def _pack(args) -> int:
@@ -28,6 +29,19 @@ def _headers(args) -> int:
     return 0
 
 
+def _publish(args) -> int:
+    from astrobench.data import publish
+
+    sha = publish.publish_dataset(Path(args.dataset_dir), args.repo, Path(args.card), args.credit)
+    rendered = publish.render_data_md(Path(args.data_md).read_text(), args.repo, sha)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(rendered)
+    print(f"published {args.repo} at revision {sha}; wrote {out}")
+    print(sha)
+    return 0
+
+
 def register(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("data", help="data commands")
     cmds = parser.add_subparsers(dest="data_cmd", required=True)
@@ -41,3 +55,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     p = cmds.add_parser("headers", help="print a markdown FITS header report for a packed dataset")
     p.add_argument("dataset_dir")
     p.set_defaults(func=_headers)
+
+    p = cmds.add_parser("publish", help="upload a packed dataset to Hugging Face and render data.md")
+    p.add_argument("dataset_dir")
+    p.add_argument("--repo", default=DEFAULT_REPO, help=f"HF dataset repo id (default {DEFAULT_REPO})")
+    p.add_argument("--credit", required=True, help="photographer credit line for the dataset card")
+    p.add_argument("--card", default="data/dataset_card.md", help="dataset card template")
+    p.add_argument("--data-md", default="agent_eval/data.md", help="agent-facing data.md template")
+    p.add_argument("--out", default="agent_eval/data.rendered.md", help="rendered data.md output")
+    p.set_defaults(func=_publish)
