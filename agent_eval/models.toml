@@ -1,0 +1,38 @@
+# AstroBench model registry. One entry per run slug (results go to agent_eval/<slug>/).
+#
+# devin_model: the Devin CLI model id (`devin --model <id>`). Reasoning effort is part of the id
+#   (e.g. `-medium`); Devin has no separate effort flag, so extra_args stays empty.
+# Prices: USD per 1M tokens, as shown by `devin models list` on 2026-12-02
+#   (snapshot in agent_eval/models.snapshot.json). Used only to estimate cost from token counts.
+
+# --- Round 1 ---
+
+[models.claude-opus-5-5-medium]
+devin_model = "claude-opus-5-5-medium"
+extra_args = []
+price_in_per_mtok = 4.0
+price_cached_per_mtok = 0.2
+price_out_per_mtok = 20.0
+
+[models.gpt-6-2-sol-medium]
+devin_model = "gpt-6-2-sol-medium"
+extra_args = []
+price_in_per_mtok = 2.0
+price_cached_per_mtok = 0.1
+price_out_per_mtok = 10.0
+
+[models.gemini-4-carbon-medium]
+devin_model = "gemini-4-carbon-medium"
+extra_args = []
+price_in_per_mtok = 4.0
+price_cached_per_mtok = 0.2
+price_out_per_mtok = 20.0
+
+# --- Smoke testing only (cheap, fast; not a benchmark entry) ---
+
+[models.swe-2-1-medium]
+devin_model = "swe-2-1-medium"
+extra_args = []
+price_in_per_mtok = 0.0  # listed as Free
+price_cached_per_mtok = 0.0
+price_out_per_mtok = 0.0
