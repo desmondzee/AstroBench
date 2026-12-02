@@ -258,8 +258,8 @@ Data-prep caveats (from the Drive survey, 2026-12-02):
 - Not viable as targets: M42, M81 (no raw subs), M 3, Markarian's Chain, Unsorted. No usable colour
   galaxy on the main camera (Black Eye is L-only 5 s snapshots; M82 is a different camera with no
   darks and mismatched flats).
-- Later candidates: Rim (SHO), Lagoon (SHO, only 12 subs), Pleiades (LRGB 5 s), Dumbbell (HOO, mixed
-  exposures), M22 (L), M82 (OSC, different rig).
+- Later candidates: Rim (SHO), Lagoon (SHO, only 12 subs), Dumbbell (HOO, mixed
+  exposures), M22 (L).
 
 ## 11. Sequencing *(my call)*
 
