@@ -16,7 +16,8 @@ ENV HOME=/home/agent \
 # non-interactive build; the install itself has succeeded by then, so verify the binary instead.
 # Login happens later, once, into a Docker volume (see login.md).
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
- && (curl -fsSL https://cli.devin.ai/install.sh | bash </dev/null || true) \
+ && curl -fsSL https://cli.devin.ai/install.sh -o /tmp/devin-install.sh \
+ && (bash /tmp/devin-install.sh </dev/null || true) && rm -f /tmp/devin-install.sh \
  && devin --version
 
 WORKDIR /workspace
