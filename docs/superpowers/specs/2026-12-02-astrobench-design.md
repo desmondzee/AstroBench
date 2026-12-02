@@ -166,8 +166,9 @@ instruction makes this rare: agents must submit something for all five.)
   the same session (`-r <session>` / `-c`) with a fixed, logged nudge ("continue; all five
   `final.png` files are required") — same text for every model, count recorded.
 - The runner copies outputs + transcript into `agent_eval/<model>/` and writes `run.json`.
-- Round-1 models (decided 2026-12-02): `claude-opus-5-5-medium`, `kimi-k3-1-pro-medium` (Kimi flagship),
-  and OpenAI "Sol" at medium (exact id being confirmed: `gpt-6-sol-medium` vs `gpt-6-2-astra-medium`).
+- Round-1 models (decided 2026-12-02): `claude-opus-5-5-medium`, `gpt-6-2-sol-medium`,
+  `gemini-4-carbon-medium` — Claude vs GPT vs Gemini at medium effort. Kimi K3.1 Pro is the planned
+  4th (open-weight angle) once the pipeline is proven; premium tiers (Fable 5.2, GPT-6.2 Astra) later.
 - Docker host: Brev boxes `watson`/`jarvis` (DGX Spark, aarch64). Work happens only inside a clone of
   the repo there; workspaces under `<repo>/runs/` (gitignored); containers mount only their workspace.
   Containers get 8 vCPU / 32 GB.
