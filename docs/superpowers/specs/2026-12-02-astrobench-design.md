@@ -107,6 +107,8 @@ HF dataset (CC-BY-4.0) ──► isolated run (container) ──► agent_eval/<
   check and the copy check — the photographer is **not** an entrant in voting or on the leaderboard
   (decided).
 - Dataset card: provenance, rig (mono camera, 3840×2160, LRGB/narrowband filters), licence, credit.
+  Credit line (decided 2026-12-02): **Data: Liu Hao — https://starlightnights.netlify.app** (dataset card
+  and site About page).
 - Target selection: see §10.
 
 ## 6. `agent_eval/`
