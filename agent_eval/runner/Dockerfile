@@ -20,5 +20,8 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
  && (bash /tmp/devin-install.sh </dev/null || true) && rm -f /tmp/devin-install.sh \
  && devin --version
 
+COPY --chmod=755 entrypoint.sh /usr/local/bin/astrobench-entrypoint
+
 WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/astrobench-entrypoint"]
 CMD ["sleep", "infinity"]
