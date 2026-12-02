@@ -1,0 +1,81 @@
+# AstroBench v1 targets (spec §10). Paths are source directories relative to the raw mirror root
+# (`data/raw/`, laid out like the Drive folder). Any path value may be a string or a list of strings.
+# Only raw subs: never point at process/, clean/, pixinsight/, masters/, jpeg/ or _duplicates/.
+# Packed with: uv run astrobench data pack --source data/raw --dest data/packed
+
+[[target]]
+slug = "california"
+name = "California Nebula (NGC 1499)"
+exclude = []
+# Night 1 only (2026-11-20); night 2 is misaligned. No S flat exists.
+[target.lights]
+H = "California Nebula/subs/2026-11-20/H"
+O = "California Nebula/subs/2026-11-20/O"
+S = "California Nebula/subs/2026-11-20/S"
+[target.flats]
+H = "California Nebula/subs/2026-11-20/Flats/H"
+O = "California Nebula/subs/2026-11-20/Flats/O"
+
+[[target]]
+slug = "eagle"
+name = "Eagle Nebula (M16)"
+exclude = []
+# Do not include the misfiled Eagle L frames under Lagoon. No flats.
+[target.lights]
+L = "Eagle Nebula/subs/2025-06-27/L"
+R = "Eagle Nebula/subs/2025-06-27/R"
+G = "Eagle Nebula/subs/2025-06-27/G"
+B = "Eagle Nebula/subs/2025-06-27/B"
+[target.flats]
+
+[[target]]
+slug = "pleiades"
+name = "Pleiades (M45)"
+# "(2)" duplicates with identical bytes are de-duplicated by the packer; add
+# exclude = ["*(2).fits"] only if they turn out to differ in name only.
+exclude = []
+[target.lights]
+L = "Pleiades/subs/2026-02-15/L"
+R = "Pleiades/subs/2026-02-15/R"
+G = "Pleiades/subs/2026-02-15/G"
+B = "Pleiades/subs/2026-02-15/B"
+[target.flats]
+
+[[target]]
+slug = "m82"
+name = "M82 (Cigar Galaxy)"
+exclude = []
+# Different (one-shot-colour) camera on the 16-inch scope. The 0-byte _0030.fit is skipped
+# automatically. No flats: the `Flat (294)` set was taken at a different rotator angle.
+[target.lights]
+OSC = "16 INCH/M82"
+[target.flats]
+
+[[target]]
+slug = "ring"
+name = "Ring Nebula (M57)"
+exclude = []
+# Raw subs only (not process/ or pp_ files). No flats.
+[target.lights]
+H = [
+    "Ring Nebula/subs/2025-08-23/H",
+    "Ring Nebula/subs/2025-08-22/H",
+    "Ring Nebula/subs/2025-07-06/H",
+]
+O = "Ring Nebula/subs/2025-08-23/O"
+[target.flats]
+
+# Shared raw dark/bias library for the mono camera (3840x2160, gain 300, offset 20, 0 °C).
+# Raw frames only, never masters.
+[calibration]
+bias = "Calibration/Bias/2025-06-19/0.0001s"
+[calibration.darks]
+"30s" = "Calibration/Darks/2025-07-03/30s"
+"60s" = "Calibration/Darks/2025-07-03/60s"
+"90s" = "Calibration/Darks/2025-07-03/90s"
+"120s" = "Calibration/Darks/2025-07-02/120s"
+"180s" = "Calibration/Darks/2025-07-02/180s"
+"300s" = [
+    "Calibration/Darks/2025-07-02/300s",
+    "Calibration/Darks/2025-07-03/300s",
+]
