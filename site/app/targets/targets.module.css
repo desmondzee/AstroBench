@@ -1,0 +1,131 @@
+/* Shared by /targets and /targets/[slug]. */
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 4);
+  padding-block: calc(var(--spacing) * 16) calc(var(--spacing) * 12);
+}
+
+.crumb {
+  color: var(--color-secondary);
+  transition: color var(--duration) var(--ease);
+}
+
+.crumb:hover {
+  color: var(--color-primary);
+}
+
+/* Index: one card per target, image first. */
+
+.targets {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--spacing) * 14) var(--gutter);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 2);
+}
+
+.cover {
+  aspect-ratio: 3 / 2;
+  margin-bottom: calc(var(--spacing) * 3);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-hover);
+}
+
+.cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.6s var(--ease);
+}
+
+.card:hover .cover img {
+  transform: scale(1.02);
+}
+
+/* Target page */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 6);
+  padding-top: calc(var(--section) / 2);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--spacing) * 10) var(--gutter);
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing);
+}
+
+.tile img {
+  width: 100%;
+  height: auto;
+  margin-bottom: calc(var(--spacing) * 2);
+  border-radius: var(--radius-md);
+  background: var(--color-hover);
+}
+
+.tileName {
+  font-weight: var(--weight-medium);
+}
+
+.others {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--color-border);
+}
+
+.other {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: calc(var(--spacing) * 2) calc(var(--spacing) * 6);
+  padding-block: calc(var(--spacing) * 4);
+  border-bottom: 1px solid var(--color-border);
+  transition: background-color var(--duration) var(--ease);
+}
+
+.other:hover {
+  background: var(--color-hover);
+}
+
+.empty {
+  color: var(--color-secondary);
+}
+
+.credit {
+  padding-top: calc(var(--section) / 2);
+  color: var(--color-secondary);
+}
+
+.credit a {
+  text-decoration: underline;
+  text-decoration-color: var(--color-border);
+  text-underline-offset: 0.3em;
+}
+
+@media (min-width: 48rem) {
+  .targets,
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 80rem) {
+  .grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

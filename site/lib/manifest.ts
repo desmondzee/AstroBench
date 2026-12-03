@@ -46,6 +46,10 @@ export interface Run {
   notes: string;
   width: number;
   height: number;
+  /** Honesty-check reason codes from `honesty.json` (e.g. `structure_low`, `copy_of:model:<slug>`). */
+  reasons?: string[];
+  /** A human reviewer's recorded reason, when the status was decided by hand. */
+  decisionReason?: string | null;
 }
 
 export interface Manifest {

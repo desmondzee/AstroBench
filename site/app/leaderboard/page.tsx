@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { latestRatings, RATING_POOLS, type RatingPool, type Row, type RowStatus } from "@/lib/bt";
 import { getDb } from "@/lib/db";
+import { formatCost, formatDuration, shortName } from "@/lib/format";
 import { getManifest, type ModelInfo } from "@/lib/manifest";
 import styles from "./page.module.css";
 
@@ -43,9 +44,6 @@ function hrefFor(scope: string, pool: RatingPool): string {
   const query = params.toString();
   return query ? `/leaderboard?${query}` : "/leaderboard";
 }
-
-/** "California Nebula (NGC 1499)" -> "California Nebula": the catalogue number is in the title. */
-const shortName = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, "");
 
 async function Board({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
@@ -109,17 +107,6 @@ async function Board({ searchParams }: { searchParams: SearchParams }) {
       <p className={`${styles.updated} label`}>Updated {UPDATED.format(new Date(payload.computedAt))} UTC</p>
     </>
   );
-}
-
-function formatCost(usd: number | null | undefined): string {
-  return usd == null ? "—" : `$${usd.toFixed(2)}`;
-}
-
-function formatDuration(seconds: number | undefined): string {
-  if (seconds == null) return "—";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 function RatingsTable({ rows, models }: { rows: Row[]; models: Map<string, ModelInfo> }) {

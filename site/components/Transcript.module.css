@@ -1,0 +1,129 @@
+.transcript {
+  border-top: 1px solid var(--color-border);
+}
+
+.transcript[open] {
+  padding-bottom: calc(var(--spacing) * 4);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(var(--spacing) * 2) calc(var(--spacing) * 4);
+  padding-block: calc(var(--spacing) * 6);
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary::after {
+  content: "+";
+  margin-left: auto;
+  color: var(--color-secondary);
+  font-size: var(--text-h3);
+  line-height: 1;
+}
+
+.transcript[open] > .summary::after {
+  content: "−";
+}
+
+.transcript > * + * {
+  margin-top: calc(var(--spacing) * 4);
+}
+
+.steps {
+  border-top: 1px solid var(--color-border);
+}
+
+.step {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.stepSummary {
+  display: grid;
+  grid-template-columns: 3rem 5.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: calc(var(--spacing) * 2);
+  padding-block: calc(var(--spacing) * 3);
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-body-sm);
+  transition: background-color var(--duration) var(--ease);
+}
+
+.stepSummary::-webkit-details-marker {
+  display: none;
+}
+
+.stepSummary:hover {
+  background: var(--color-hover);
+}
+
+.index {
+  color: var(--color-faint);
+}
+
+.role {
+  color: var(--color-secondary);
+}
+
+.line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step[open] .line {
+  white-space: normal;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 3);
+  padding: 0 0 calc(var(--spacing) * 5);
+}
+
+.text {
+  max-width: 80ch;
+  font-size: var(--text-body-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing);
+  min-width: 0;
+}
+
+.args {
+  max-height: 24rem;
+  padding: calc(var(--spacing) * 3);
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--color-hover);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.link {
+  text-decoration: underline;
+  text-decoration-color: var(--color-border);
+  text-underline-offset: 0.3em;
+}
+
+@media (max-width: 39.99rem) {
+  .stepSummary {
+    grid-template-columns: 2.25rem 4.5rem minmax(0, 1fr);
+  }
+}

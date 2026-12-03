@@ -1,8 +1,5 @@
+import { CREDIT_URL, DATASET_URL, LICENSE_URL } from "@/lib/links";
 import styles from "./Footer.module.css";
-
-const CREDIT_URL = "https://starlightnights.netlify.app";
-const DATASET_URL = "https://huggingface.co/datasets/akoniti/astrobench";
-const LICENSE_URL = "https://github.com/desmondzee/AstroBench/blob/main/LICENSE";
 
 export default function Footer() {
   return (

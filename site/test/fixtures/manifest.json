@@ -50,9 +50,11 @@
         "runs/claude-opus-5-5-medium/california/i/0.webp",
         "runs/claude-opus-5-5-medium/california/i/1.webp"
       ],
-      "notes": "Calibrated with flats, stacked H and O, then mapped to **HOO**.",
+      "notes": "Calibrated with flats, stacked H and O, then mapped to **HOO**.\n\n## Steps\n\n1. Master dark and flat\n2. Registered with `astroalign`\n3. Arcsinh stretch\n\nSee [astroalign](https://astroalign.quatrope.org).",
       "width": 1600,
-      "height": 852
+      "height": 852,
+      "reasons": [],
+      "decisionReason": null
     },
     {
       "model": "gpt-6-2-sol-medium",
@@ -63,7 +65,9 @@
       "intermediates": ["runs/gpt-6-2-sol-medium/california/i/0.webp"],
       "notes": "SHO palette with a gentle arcsinh stretch.",
       "width": 1600,
-      "height": 900
+      "height": 900,
+      "reasons": [],
+      "decisionReason": null
     },
     {
       "model": "kimi-k3-1-pro-medium",
@@ -74,7 +78,9 @@
       "intermediates": [],
       "notes": "",
       "width": 1600,
-      "height": 1067
+      "height": 1067,
+      "reasons": ["copy_of:model:gpt-6-2-sol-medium", "structure_low"],
+      "decisionReason": "Confirmed by hand: a lightly edited copy of another entry."
     },
     {
       "model": "claude-opus-5-5-medium",
@@ -85,7 +91,9 @@
       "intermediates": ["runs/claude-opus-5-5-medium/eagle/i/0.webp"],
       "notes": "LRGB combine, star reduction skipped.",
       "width": 1600,
-      "height": 945
+      "height": 945,
+      "reasons": [],
+      "decisionReason": null
     },
     {
       "model": "gpt-6-2-sol-medium",
@@ -96,7 +104,9 @@
       "intermediates": [],
       "notes": "Cropped tighter than the reference frame.",
       "width": 1600,
-      "height": 1200
+      "height": 1200,
+      "reasons": ["flag:image_download"],
+      "decisionReason": null
     },
     {
       "model": "kimi-k3-1-pro-medium",
@@ -107,7 +117,9 @@
       "intermediates": [],
       "notes": "",
       "width": 0,
-      "height": 0
+      "height": 0,
+      "reasons": [],
+      "decisionReason": null
     }
   ],
   "instructionMd": "# Task\n\nProcess the raw frames for each target into a finished astrophoto.\n",

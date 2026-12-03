@@ -1,0 +1,91 @@
+import type { Row } from "./bt";
+import type { Manifest, ModelInfo, Run, RunStatus } from "./manifest";
+
+/** Runs whose image passed the honesty check, in manifest order. */
+export function passingRuns(manifest: Manifest, target?: string): Run[] {
+  return manifest.runs.filter((r) => r.status === "pass" && (target === undefined || r.target === target));
+}
+
+/** Ratings only mean something once real votes are in; before that every model sits at 1000. */
+function rankedRows(rows: Row[] | null): Row[] {
+  return rows?.some((r) => r.votes > 0) ? rows : [];
+}
+
+/**
+ * The home hero: a passing image by the top-rated model (overall, all voters), taking that
+ * model's first passing target in manifest order. Before ratings exist, the first passing run.
+ */
+export function pickHero(manifest: Manifest, rows: Row[] | null): Run | null {
+  const passing = passingRuns(manifest);
+  for (const { model } of rankedRows(rows)) {
+    const run = passing.find((r) => r.model === model);
+    if (run) return run;
+  }
+  return passing[0] ?? null;
+}
+
+export interface RankedModel {
+  model: ModelInfo;
+  rating: number;
+}
+
+/** The best `n` models in the manifest by overall rating; empty until real votes exist. */
+export function topModels(manifest: Manifest, rows: Row[] | null, n = 3): RankedModel[] {
+  const models = new Map(manifest.models.map((m) => [m.slug, m]));
+  return rankedRows(rows)
+    .flatMap((r) => {
+      const model = models.get(r.model);
+      return model ? [{ model, rating: r.rating }] : [];
+    })
+    .slice(0, n);
+}
+
+export const STATUS_LABELS: Record<RunStatus, string> = {
+  pass: "Passed the honesty check",
+  review: "In review",
+  fail: "Failed the honesty check",
+  missing: "Did not finish: no image",
+  bad_format: "Did not finish: unusable image file",
+};
+
+const METRICS: Record<string, string> = {
+  recall: "Star recall",
+  precision: "Star precision",
+  structure: "Structure match",
+};
+
+const REASONS: Record<string, string> = {
+  star_match_failed: "Its stars could not be matched to the stars in the raw data.",
+  recall_low: "Too few of the reference stars appear in the right places.",
+  precision_low: "It shows too many stars that are not in the raw data.",
+  structure_low: "Its large-scale structure does not match the raw data.",
+  "flag:image_download": "The transcript shows the agent downloaded an image file.",
+  "flag:results_url": "The transcript shows the agent visiting published results.",
+  "flag:generative_model": "The transcript mentions a generative or super-resolution model.",
+};
+
+/**
+ * Plain-words version of an honesty-check reason code from `honesty.json`
+ * (e.g. `structure_low`, `copy_of:model:<slug>`, `flag:image_download`).
+ * Unknown codes are shown as-is rather than dropped.
+ */
+export function describeReason(code: string, models: Pick<ModelInfo, "slug" | "label">[]): string {
+  if (REASONS[code]) return REASONS[code];
+
+  if (code.startsWith("copy_of:")) {
+    const source = code.slice("copy_of:".length);
+    if (source.startsWith("model:")) {
+      const slug = source.slice("model:".length);
+      const label = models.find((m) => m.slug === slug)?.label ?? slug;
+      return `Near-duplicate of ${label}'s image of this target.`;
+    }
+    return "Near-duplicate of the photographer's own processed image.";
+  }
+  if (code.startsWith("compare_unavailable:")) {
+    return "A comparison image could not be read, so the copy check is incomplete.";
+  }
+  const unavailable = code.match(/^(\w+)_unavailable$/);
+  if (unavailable && METRICS[unavailable[1]]) return `${METRICS[unavailable[1]]} could not be measured.`;
+
+  return code;
+}
