@@ -64,9 +64,32 @@ def test_classify_auth_error_signature():
 
 
 @pytest.mark.parametrize("text", ["Rate limit exceeded", "rate-limit hit", "ratelimited", "Quota exhausted",
-                                  "Not enough credits", "You have reached your usage limit"])
+                                  "Insufficient credits", "You are out of credits",
+                                  "You have reached your usage limit"])
 def test_classify_rate_limited(text):
     assert classify(fail(1, err=text)) == "rate_limited"
+
+
+def test_classify_rate_limited_from_stdout_error_line():
+    assert classify(fail(1, out="working...\nError: rate limit exceeded, try later")) == "rate_limited"
+
+
+@pytest.mark.parametrize("out", ["I checked the photographer credit line and the API quota docs",
+                                 "credits: NASA/ESA; rate limit of the Gaia archive is 10 req/s",
+                                 "  Error: quota is mentioned mid-line"])
+def test_classify_ignores_rate_words_in_ordinary_stdout(out):
+    assert classify(fail(1, out=out)) == "crashed"
+
+
+@pytest.mark.parametrize("err", ["Error response from daemon: No such container: astrobench-x",
+                                 "Error response from daemon: container 1a2b is not running"])
+def test_classify_dead_container(err):
+    assert classify(fail(1, err=err)) == "container_gone"
+
+
+def test_classify_container_reported_dead_by_executor():
+    r = ExecResult(exit_code=137, stdout="", stderr="", elapsed_s=1.0, timed_out=False, container_alive=False)
+    assert classify(r) == "container_gone"
 
 
 def test_classify_crashed_otherwise():
@@ -84,11 +107,29 @@ def test_completes_without_nudges_when_all_outputs_written(ws, write):
     assert len(r.attempts) == 1 and r.attempts[0].action == "initial"
 
 
-def test_bad_format_counts_as_submitted_not_missing(ws, write):
-    ex = FakeExecutor([(ok(), write("ring", "m82", bitdepth=8))])
+def test_bad_format_is_nudged_with_reason_and_fixed(ws, write):
+    ex = FakeExecutor([(ok(), write("ring", "m82", bitdepth=8)), (ok(), write("ring", "m82"))])
     r = run_model(SPEC, ws, ex, SLUGS, sleep=Sleeper())
-    assert r.exit_status == "complete" and r.nudges == 0
+    nudge = ex.calls[1][0][-1]
+    assert nudge.startswith(NUDGE_PREFIX)
+    assert "output/ring/final.png — 8-bit RGB 4x3; must be a 16-bit RGB PNG" in nudge
+    assert "output/m82/final.png — 8-bit RGB 4x3" in nudge
+    assert r.exit_status == "complete" and r.nudges == 1
+    assert {s: o.status for s, o in r.outputs.items()} == {"ring": "ok", "m82": "ok"}
+
+
+def test_bad_format_left_after_max_nudges_is_incomplete(ws, write):
+    ex = FakeExecutor([(ok(), write("ring", "m82", bitdepth=8))] + [(ok(), None)] * 5)
+    r = run_model(SPEC, ws, ex, SLUGS, sleep=Sleeper())
+    assert r.exit_status == "incomplete" and r.nudges == 5 and len(ex.calls) == 6
     assert r.outputs["ring"].status == "bad_format"
+
+
+def test_dead_container_is_infra_error_not_nudged(ws):
+    ex = FakeExecutor([(fail(1, err="Error response from daemon: No such container: c1"), None)])
+    r = run_model(SPEC, ws, ex, SLUGS, sleep=Sleeper())
+    assert r.exit_status == "infra_error" and len(ex.calls) == 1
+    assert r.attempts[0].kind == "container_gone"
 
 
 def test_nudges_with_missing_slugs_until_complete(ws, write):
@@ -133,11 +174,11 @@ def test_rate_limit_resume_when_nothing_missing_uses_continue_text(ws, write):
     assert ex.calls[1][0][-1] == CONTINUE_TEXT and r.exit_status == "complete"
 
 
-def test_too_many_pauses_is_infra_error(ws):
+def test_too_many_pauses_is_rate_limit_exhausted(ws):
     ex = FakeExecutor([(fail(1, err="usage limit", elapsed=1), None)] * 4)
     sleeper = Sleeper()
     r = run_model(SPEC, ws, ex, SLUGS, sleep=sleeper, max_pauses=3)
-    assert r.exit_status == "infra_error" and len(r.pauses) == 3 and len(ex.calls) == 4
+    assert r.exit_status == "rate_limit_exhausted" and len(r.pauses) == 3 and len(ex.calls) == 4
 
 
 def test_auth_error_returns_infra_error(ws):

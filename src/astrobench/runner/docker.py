@@ -24,5 +24,10 @@ def exec_cmd(name: str, inner: list[str]) -> list[str]:
     return ["docker", "exec", "-w", CONTAINER_WORKSPACE, name, *inner]
 
 
+def running_cmd(name: str) -> list[str]:
+    """Prints `true` while the container runs; fails (`No such object`) once it is gone."""
+    return ["docker", "inspect", "-f", "{{.State.Running}}", name]
+
+
 def stop_container_cmd(name: str) -> list[str]:
     return ["docker", "rm", "-f", name]

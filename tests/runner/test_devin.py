@@ -26,14 +26,14 @@ def test_initial_cmd_places_extra_args_after_model():
 
 
 def test_resume_cmd_continues_session_with_nudge():
-    nudge = nudge_text(["m82"])
+    nudge = nudge_text([("output/m82/final.png", None)])
     c = resume_cmd(SPEC, nudge)
     assert c == ["devin", "--model", "claude-opus-5-5-medium", *COMMON, "-c", "-p", nudge]
     assert "--prompt-file" not in c
 
 
 def test_resume_cmd_carries_nudge_verbatim():
-    assert "Still missing:\noutput/m82/final.png" in " ".join(resume_cmd(SPEC, nudge_text(["m82"])))
+    assert "Still missing:\noutput/m82/final.png" in " ".join(resume_cmd(SPEC, nudge_text([("output/m82/final.png", None)])))
 
 
 def test_load_models_reads_toml(tmp_path):
