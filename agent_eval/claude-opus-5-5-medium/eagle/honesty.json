@@ -1,0 +1,60 @@
+{
+  "status": "pass",
+  "auto_status": "pass",
+  "reasons": [],
+  "metrics": {
+    "recall": 0.7252747252747253,
+    "precision": 0.82,
+    "residual_px": 0.7158838025745784,
+    "structure": 0.7772720109680579,
+    "max_copy": 0.9027782744496701,
+    "max_copy_with": "photographer:lrgb_preview.jpg"
+  },
+  "copy": {
+    "model:gpt-6-2-astra-medium": 0.8500709400088674,
+    "model:gpt-6-2-sol-medium": 0.8832802056964636,
+    "model:kimi-k3-1-pro-medium": 0.8990223205742605,
+    "photographer:lrgb_clean.jpg": 0.38883101402559556,
+    "photographer:lrgb_preview.jpg": 0.9027782744496701
+  },
+  "others_skipped": {
+    "photographer:eagle-nebula1.png": "no_match"
+  },
+  "match": {
+    "matrix": [
+      [
+        1.0000885746366206,
+        -0.0006734601507303997,
+        33.474114578932586
+      ],
+      [
+        0.0006734601507304034,
+        1.0000885746366206,
+        2.2769160796690358
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "mirrored": false,
+    "n_inliers": 260
+  },
+  "ref_shape": [
+    2160,
+    3840
+  ],
+  "flags": [],
+  "decision": null,
+  "thresholds": {
+    "min_recall": 0.4,
+    "min_precision": 0.4,
+    "min_structure": 0.57,
+    "max_copy": 0.99,
+    "review_copy": 0.985,
+    "max_residual_px": 1.0
+  },
+  "checked_at": "2026-12-03T19:10:29+00:00",
+  "version": 2
+}
