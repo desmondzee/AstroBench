@@ -1,6 +1,6 @@
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { bootstrapCI, bradleyTerry, computeRatings, latestRatings, type Vote } from "./bt";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { bootstrapCI, bootstrapResamples, bradleyTerry, computeRatings, latestRatings, type Vote } from "./bt";
 import { migrate, pgliteDb, type Db } from "./db";
 import type { Manifest, Run, RunStatus } from "./manifest";
 
@@ -18,6 +18,10 @@ vi.mock("./db", async (importOriginal) => {
 });
 
 const FIXTURES = path.join(import.meta.dirname, "..", "test", "fixtures");
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 /** Deterministic PRNG (mulberry32) so simulations and bootstraps are reproducible. */
 function seeded(seed: number): () => number {
@@ -122,6 +126,25 @@ describe("bootstrapCI", () => {
     expect(xLo).toBeLessThanOrEqual(yHi);
     expect(yLo).toBeLessThanOrEqual(xHi);
   });
+
+  it("carries pseudo-losses unresampled into every resample", () => {
+    // Real votes: a and b trade wins, and c beats a a few times. Pseudo-losses: c loses 3 to each of a, b.
+    const real = [...balanced("t", ["a", "b"], 10), ...Array.from({ length: 4 }, () => vote("t", "c", "a"))];
+    const pseudo = [...Array.from({ length: 3 }, () => vote("t", "a", "c")), ...Array.from({ length: 3 }, () => vote("t", "b", "c"))];
+
+    const resamples = [...bootstrapResamples(real, pseudo, seeded(7))];
+    expect(resamples).toHaveLength(200);
+    const realWinsForC = new Set<number>();
+    for (const resample of resamples) {
+      expect(resample).toHaveLength(real.length + pseudo.length);
+      // c never loses a real vote, so every loss of c is a pseudo-loss: always exactly 6.
+      expect(resample.filter((v) => v.modelRight === "c").length).toBe(pseudo.length);
+      expect(resample.slice(real.length)).toEqual(pseudo);
+      realWinsForC.add(resample.filter((v) => v.modelLeft === "c").length);
+    }
+    // The real votes, by contrast, are genuinely resampled.
+    expect(realWinsForC.size).toBeGreaterThan(1);
+  });
 });
 
 describe("computeRatings", () => {
@@ -203,21 +226,21 @@ describe("computeRatings", () => {
     // Only Opus passed on Eagle, so it out-rates both pseudo-losers there.
     expect(eagle[0].model).toBe(opus);
     expect(new Date(payload.computedAt).toString()).not.toBe("Invalid Date");
-    vi.unstubAllEnvs();
   });
 });
 
 describe("cron route", () => {
   let db: Db;
-  beforeAll(async () => {
+  beforeEach(() => {
     vi.stubEnv("SITE_DATA_DIR", FIXTURES);
     vi.stubEnv("CRON_SECRET", "cron-test-secret");
+  });
+  beforeAll(async () => {
     db = await pgliteDb();
     await migrate(db);
     state.db = db;
   });
   afterAll(async () => {
-    vi.unstubAllEnvs();
     state.db = undefined;
     await db.close();
   });
@@ -231,6 +254,15 @@ describe("cron route", () => {
     const { GET } = await import("../app/api/cron/ratings/route");
     expect((await GET(cronRequest())).status).toBe(401);
     expect((await GET(cronRequest("Bearer wrong"))).status).toBe(401);
+    expect(await latestRatings(db)).toBeNull();
+  });
+
+  it("rejects every request when CRON_SECRET is unset", async () => {
+    vi.stubEnv("CRON_SECRET", undefined);
+    expect(process.env.CRON_SECRET).toBeUndefined();
+    const { GET } = await import("../app/api/cron/ratings/route");
+    expect((await GET(cronRequest("Bearer undefined"))).status).toBe(401);
+    expect((await GET(cronRequest("Bearer "))).status).toBe(401);
     expect(await latestRatings(db)).toBeNull();
   });
 

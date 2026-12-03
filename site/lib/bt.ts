@@ -112,17 +112,37 @@ function quantile(sorted: number[], q: number): number {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 }
 
-/** 95% intervals for each model's display rating from `n` bootstrap resamples of the rated votes. */
+/**
+ * Bootstrap resamples: `n` draws with replacement from the rated `votes`, each with every `fixed`
+ * vote appended unresampled. Pseudo-losses go in `fixed`: they are a rule, not votes, so every
+ * resample carries exactly the same ones.
+ */
+export function* bootstrapResamples(
+  votes: Vote[],
+  fixed: Vote[],
+  rng: () => number,
+  n = BOOTSTRAP_SAMPLES,
+): Generator<Vote[]> {
+  const rated = votes.filter(isRated);
+  for (let b = 0; b < n; b++) {
+    const resample = Array.from({ length: rated.length }, () => rated[Math.floor(rng() * rated.length)]);
+    yield [...resample, ...fixed];
+  }
+}
+
+/**
+ * 95% intervals for each model's display rating from `n` bootstrap resamples of the rated votes,
+ * with `fixed` (pseudo-loss) votes added unresampled to each.
+ */
 export function bootstrapCI(
   votes: Vote[],
   models: string[],
   rng: () => number,
   n = BOOTSTRAP_SAMPLES,
+  fixed: Vote[] = [],
 ): Map<string, [number, number]> {
-  const rated = votes.filter(isRated);
   const samples = new Map(models.map((m) => [m, [] as number[]]));
-  for (let b = 0; b < n; b++) {
-    const resample = Array.from({ length: rated.length }, () => rated[Math.floor(rng() * rated.length)]);
+  for (const resample of bootstrapResamples(votes, fixed, rng, n)) {
     for (const [model, rating] of bradleyTerry(tally(resample), models)) samples.get(model)!.push(rating);
   }
   return new Map(
@@ -183,9 +203,8 @@ function pseudoLosses(target: string, passing: string[], failing: string[], rate
 }
 
 function rows(real: Vote[], pseudo: Vote[], models: string[], rng: () => number, status: Map<string, RowStatus>): Row[] {
-  const all = [...real, ...pseudo];
-  const ratings = bradleyTerry(tally(all), models);
-  const ci = bootstrapCI(all, models, rng);
+  const ratings = bradleyTerry(tally([...real, ...pseudo]), models);
+  const ci = bootstrapCI(real, models, rng, BOOTSTRAP_SAMPLES, pseudo);
   const voteCount = new Map(models.map((m) => [m, 0]));
   for (const vote of real) {
     for (const model of [vote.modelLeft, vote.modelRight]) {

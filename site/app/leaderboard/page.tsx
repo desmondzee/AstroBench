@@ -58,8 +58,13 @@ async function Board({ searchParams }: { searchParams: SearchParams }) {
   const pool = pick(params.pool, RATING_POOLS, "all");
   const rows = payload.scopes[scope]?.[pool] ?? [];
   const models = new Map(manifest.models.map((m) => [m.slug, m]));
-  // With no votes and every model passing, ratings would be meaningless; DNF/fail rows still matter.
-  const hasRows = rows.some((row) => row.votes > 0 || row.status);
+  // Show ratings once there are real votes or status rows, whose pseudo-losses move the ratings.
+  // Overall has no status rows of its own, so any target's statuses count for it. Without either,
+  // every rating is 1000 and the table would mean nothing.
+  const hasStatus = (scopeRows: Row[] | undefined) => scopeRows?.some((row) => row.status) ?? false;
+  const hasRows =
+    rows.some((row) => row.votes > 0) ||
+    (scope === "overall" ? Object.values(payload.scopes).some((s) => hasStatus(s[pool])) : hasStatus(rows));
 
   return (
     <>
@@ -163,7 +168,9 @@ function RatingsTable({ rows, models }: { rows: Row[]; models: Map<string, Model
                   <div className={styles.rating}>
                     <span className={styles.value}>
                       {Math.round(row.rating)}
-                      <span className="secondary"> ±{Math.round((ciHi - ciLo) / 2)}</span>
+                      <span className={`${styles.range} secondary`}>
+                        {Math.round(ciLo)}–{Math.round(ciHi)}
+                      </span>
                     </span>
                     <span
                       className={styles.bar}
