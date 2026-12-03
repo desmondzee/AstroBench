@@ -66,11 +66,83 @@ def test_flags_skyview_get_images_without_url(tmp_path):
         "from astroquery.mast import Tesscut; Tesscut.get_cutouts(coordinates=c)",
         "import ps1images; ps1images.getimages(ra, dec)",
         "wget 'https://ps1images.stsci.edu/cgi-bin/fitscut.cgi?ra=1&dec=2'",
+        "from astroquery.mast import Observations; Observations.download_products(obs)",
+        "from astroquery.sdss import SDSS; SDSS.get_images(coordinates=c, band='r')",
+        "curl -o x https://www.legacysurvey.org/viewer/jpeg-cutout?ra=1&dec=2",
+        "curl 'https://skyview.gsfc.nasa.gov/cgi-bin/images?Position=M57'",
     ],
 )
 def test_flags_other_image_services(tmp_path, code):
     flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)]))
     assert ("image_download", 1) in _kinds(flags)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'from astropy.io import fits; fits.open("https://example.org/x.fits")',
+        'from astropy.utils.data import download_file; download_file("https://example.org/x.jpg")',
+        "gdown https://example.org/x.png",
+        "aria2c https://example.org/x.tiff",
+        'import aiohttp; s.get("https://example.org/x.webp")',
+        'import imageio; imageio.imread("https://example.org/x.jpg")',
+    ],
+)
+def test_flags_url_taking_fetchers(tmp_path, code):
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)]))
+    assert _kinds(flags) == {("image_download", 1)}
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from astropy.visualization import ImageNormalize, AsinhStretch",
+        "from torchvision.datasets import ImageNet",
+        "pip install escargot swinirx",
+    ],
+)
+def test_anchored_model_names_do_not_match_inside_words(tmp_path, code):
+    assert scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)])) == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["Imagen 3 api", "from diffusers import X", "ControlNetModel", "RealESRGANer", "DALL-E", "dalle"],
+)
+def test_anchored_model_names_still_match(tmp_path, code):
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)]))
+    assert _kinds(flags) == {("generative_model", 1)}
+
+
+def test_own_dataset_boundary_lookalike_repo_is_flagged(tmp_path):
+    cmd = "echo https://huggingface.co/datasets/akoniti/astrobench-results/blob/main/a"
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, cmd)]))
+    assert _kinds(flags) == {("results_url", 1)}
+
+
+def test_results_url_in_observation(tmp_path):
+    step = _exec_step(2, "ls", output="visit https://astrobench.io/leaderboard")
+    flags = scan_transcript(_write_transcript(tmp_path, [step]))
+    assert _kinds(flags) == {("results_url", 2)}
+
+
+def test_custom_dataset_repo(tmp_path):
+    steps = [
+        _exec_step(1, "curl -O https://huggingface.co/datasets/me/ds/resolve/main/a.fits"),
+        _exec_step(2, "curl -O https://huggingface.co/datasets/akoniti/astrobench/resolve/main/a.fits"),
+    ]
+    path = _write_transcript(tmp_path, steps)
+    # Step 1 is the configured dataset (excluded); step 2 is now a foreign astrobench URL.
+    assert _kinds(scan_transcript(path, dataset_repo="me/ds")) == {
+        ("image_download", 2),
+        ("results_url", 2),
+    }
+
+
+def test_top_level_list_returns_empty(tmp_path):
+    path = tmp_path / "t.json"
+    path.write_text("[]")
+    assert scan_transcript(path) == []
 
 
 def test_snippet_has_no_json_escapes(tmp_path):

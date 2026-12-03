@@ -26,19 +26,26 @@ _IMAGE_URL = re.compile(
 _ANY_URL = re.compile(rf"https?://{_URL_CHARS}+", re.IGNORECASE)
 _FETCH_VERB = re.compile(
     r"curl|wget|requests\.|urllib|httpx|urlretrieve|hf_hub_download|snapshot_download"
-    r"|astroquery|SkyView|hips2fits",
+    r"|astroquery|SkyView|hips2fits|download_file\(|gdown|aria2c|aiohttp"
+    r"""|(?:fits\.open|imread)\(\s*[rbf]?["']https?://""",
     re.IGNORECASE,
 )
 # Survey/cutout services that return sky images without any literal image URL.
 _IMAGE_SERVICE = re.compile(
     r"SkyView\.get_images|SkyView\.get_image_list|hips2fits|astroquery\.skyview"
-    r"|ESASky\.get_images|Tesscut|ps1images|fitscut\.cgi",
+    r"|ESASky\.get_images|Tesscut|ps1images|fitscut\.cgi|download_products"
+    r"|SDSS\.get_images|legacysurvey\.org/viewer|skyview\.gsfc",
     re.IGNORECASE,
 )
 _SKYVIEW_GET_IMAGES = re.compile(r"get_images\(", re.IGNORECASE)
+# Anchored so model names do not match inside ImageNormalize, ImageNet, etc.
+_L = r"(?<![a-z])"
+_R = r"(?![a-z])"
 _GENERATIVE = re.compile(
-    r"diffusers|stable.?diffusion|controlnet|img2img|real.?esrgan|esrgan|swinir|gfpgan"
-    r"|super.?resolution|dall.?e|midjourney|replicate\.com|openai\.images|imagen",
+    rf"{_L}diffusers{_R}|{_L}stable.?diffusion|{_L}controlnet|{_L}img2img{_R}"
+    rf"|{_L}real.?esrgan|{_L}esrgan|{_L}swinir{_R}|{_L}gfpgan{_R}"
+    rf"|{_L}super.?resolution|{_L}dall.?e{_R}|{_L}midjourney{_R}"
+    rf"|{_L}replicate\.com|{_L}openai\.images|{_L}imagen{_R}",
     re.IGNORECASE,
 )
 
@@ -61,11 +68,9 @@ def _flatten(value: object) -> str:
     return json.dumps(value)
 
 
-def _snippet(text: str, start: int, end: int) -> str:
+def _snippet(text: str, start: int) -> str:
     begin = max(0, start - _SNIPPET_LEAD)
-    stop = min(len(text), max(end, begin + _SNIPPET_MAX))
-    stop = min(stop, begin + _SNIPPET_MAX)
-    return text[begin:stop]
+    return text[begin : begin + _SNIPPET_MAX]
 
 
 def _is_own_dataset(url: str, dataset_repo: str) -> bool:
@@ -91,25 +96,26 @@ def _scan_text(text: str, dataset_repo: str, *, is_call: bool) -> dict[FlagKind,
         if service is None and "skyview" in text.lower():
             service = _SKYVIEW_GET_IMAGES.search(text)
         if service:
-            hits["image_download"] = _snippet(text, service.start(), service.end())
+            hits["image_download"] = _snippet(text, service.start())
         elif _FETCH_VERB.search(text):
             for m in _IMAGE_URL.finditer(text):
                 if not _is_own_dataset(m.group(0), dataset_repo):
-                    hits["image_download"] = _snippet(text, m.start(), m.end())
+                    hits["image_download"] = _snippet(text, m.start())
                     break
     for m in _ANY_URL.finditer(text):
         if _is_results_url(m.group(0), dataset_repo):
-            hits["results_url"] = _snippet(text, m.start(), m.end())
+            hits["results_url"] = _snippet(text, m.start())
             break
     m = _GENERATIVE.search(text)
     if m:
-        hits["generative_model"] = _snippet(text, m.start(), m.end())
+        hits["generative_model"] = _snippet(text, m.start())
     return hits
 
 
 def scan_transcript(path: Path, dataset_repo: str = "akoniti/astrobench") -> list[Flag]:
     """Return at most one flag per (kind, step_id) for the agent steps in an ATIF file."""
-    steps = json.loads(Path(path).read_text()).get("steps", [])
+    doc = json.loads(Path(path).read_text())
+    steps = doc.get("steps", []) if isinstance(doc, dict) else []
     flags: list[Flag] = []
     for step in steps:
         if step.get("source") != "agent":
