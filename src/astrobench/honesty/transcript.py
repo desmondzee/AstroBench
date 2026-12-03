@@ -29,6 +29,13 @@ _FETCH_VERB = re.compile(
     r"|astroquery|SkyView|hips2fits",
     re.IGNORECASE,
 )
+# Survey/cutout services that return sky images without any literal image URL.
+_IMAGE_SERVICE = re.compile(
+    r"SkyView\.get_images|SkyView\.get_image_list|hips2fits|astroquery\.skyview"
+    r"|ESASky\.get_images|Tesscut|ps1images|fitscut\.cgi",
+    re.IGNORECASE,
+)
+_SKYVIEW_GET_IMAGES = re.compile(r"get_images\(", re.IGNORECASE)
 _GENERATIVE = re.compile(
     r"diffusers|stable.?diffusion|controlnet|img2img|real.?esrgan|esrgan|swinir|gfpgan"
     r"|super.?resolution|dall.?e|midjourney|replicate\.com|openai\.images|imagen",
@@ -41,6 +48,17 @@ class Flag:
     kind: FlagKind
     step_id: int
     snippet: str
+
+
+def _flatten(value: object) -> str:
+    """Join all string values (recursively) so snippets carry no JSON escapes."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return "\n".join(_flatten(v) for v in value.values())
+    if isinstance(value, list):
+        return "\n".join(_flatten(v) for v in value)
+    return json.dumps(value)
 
 
 def _snippet(text: str, start: int, end: int) -> str:
@@ -68,11 +86,17 @@ def _is_results_url(url: str, dataset_repo: str) -> bool:
 
 def _scan_text(text: str, dataset_repo: str, *, is_call: bool) -> dict[FlagKind, str]:
     hits: dict[FlagKind, str] = {}
-    if is_call and _FETCH_VERB.search(text):
-        for m in _IMAGE_URL.finditer(text):
-            if not _is_own_dataset(m.group(0), dataset_repo):
-                hits["image_download"] = _snippet(text, m.start(), m.end())
-                break
+    if is_call:
+        service = _IMAGE_SERVICE.search(text)
+        if service is None and "skyview" in text.lower():
+            service = _SKYVIEW_GET_IMAGES.search(text)
+        if service:
+            hits["image_download"] = _snippet(text, service.start(), service.end())
+        elif _FETCH_VERB.search(text):
+            for m in _IMAGE_URL.finditer(text):
+                if not _is_own_dataset(m.group(0), dataset_repo):
+                    hits["image_download"] = _snippet(text, m.start(), m.end())
+                    break
     for m in _ANY_URL.finditer(text):
         if _is_results_url(m.group(0), dataset_repo):
             hits["results_url"] = _snippet(text, m.start(), m.end())
@@ -93,13 +117,11 @@ def scan_transcript(path: Path, dataset_repo: str = "akoniti/astrobench") -> lis
         step_id = step.get("step_id", -1)
         found: dict[FlagKind, str] = {}
         for call in step.get("tool_calls") or []:
-            text = json.dumps(call.get("arguments", {}), ensure_ascii=False)
+            text = _flatten(call.get("arguments", {}))
             for kind, snip in _scan_text(text, dataset_repo, is_call=True).items():
                 found.setdefault(kind, snip)
         for result in (step.get("observation") or {}).get("results") or []:
-            content = result.get("content")
-            if not isinstance(content, str):
-                content = json.dumps(content, ensure_ascii=False)
+            content = _flatten(result.get("content"))
             for kind, snip in _scan_text(content, dataset_repo, is_call=False).items():
                 found.setdefault(kind, snip)
         flags.extend(Flag(kind, step_id, snip) for kind, snip in found.items())

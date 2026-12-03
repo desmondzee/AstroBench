@@ -52,6 +52,34 @@ def test_flags_astroquery_skyview_fits(tmp_path):
     assert ("image_download", 3) in _kinds(flags)
 
 
+def test_flags_skyview_get_images_without_url(tmp_path):
+    code = "from astroquery.skyview import SkyView\nimgs = SkyView.get_images(position='M57', survey=['DSS'])"
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(8, code)]))
+    assert _kinds(flags) == {("image_download", 8)}
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from astroquery.hips2fits import hips2fitsClass",
+        "ESASky.get_images(position='M57', survey='DSS')",
+        "from astroquery.mast import Tesscut; Tesscut.get_cutouts(coordinates=c)",
+        "import ps1images; ps1images.getimages(ra, dec)",
+        "wget 'https://ps1images.stsci.edu/cgi-bin/fitscut.cgi?ra=1&dec=2'",
+    ],
+)
+def test_flags_other_image_services(tmp_path, code):
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)]))
+    assert ("image_download", 1) in _kinds(flags)
+
+
+def test_snippet_has_no_json_escapes(tmp_path):
+    cmd = 'echo "line one"\ncurl -O https://x.org/a.png'
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, cmd)]))
+    assert "\\n" not in flags[0].snippet and '\\"' not in flags[0].snippet
+    assert "https://x.org/a.png" in flags[0].snippet
+
+
 def test_flags_results_site_url(tmp_path):
     cmd = 'echo "see https://astrobench.example.org/results/ring"'
     flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(4, cmd)]))
@@ -107,6 +135,11 @@ def test_benign_transcript_not_flagged(tmp_path):
         _exec_step(
             4,
             'python -c \'import requests; requests.post("http://nova.astrometry.net/api/login")\'',
+        ),
+        _exec_step(
+            7,
+            "python -c \"from astroquery.vizier import Vizier; from astroquery.gaia import Gaia; "
+            "Vizier.query_region('M57', radius='10m', catalog='I/355/gaiadr3')\"",
         ),
         _exec_step(5, 'python -c \'from PIL import Image; Image.open("output/ring/final.png")\''),
     ]
