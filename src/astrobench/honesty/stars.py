@@ -50,7 +50,7 @@ _MIN_POINTS = 3
 def _align(src: np.ndarray, ref_xy: np.ndarray) -> tuple[np.ndarray, int] | None:
     try:
         transform, (src_pts, _) = astroalign.find_transform(src[:150], ref_xy[:300])
-    except (astroalign.MaxIterError, ValueError, TypeError):
+    except (astroalign.MaxIterError, ValueError):
         return None
     return np.asarray(transform.params, dtype=float), len(src_pts)
 

@@ -1,6 +1,7 @@
 import io
 
 import numpy as np
+import pytest
 from PIL import Image
 from skimage import transform as sktf
 
@@ -56,10 +57,23 @@ def test_to_ref_frame_identity_and_mirror():
     eye = Match(np.eye(3), False, 20)
     warped, mask = to_ref_frame(img, eye, (20, 40), 0.5)
     assert warped.shape == (10, 20) and mask.all()
-    assert np.allclose(warped[:, 3:-3], img[::2, ::2][:, 3:-3], atol=0.03)
+    # Scaled pixel j is centred on reference x = 2j + 0.5, i.e. ramp value (2j + 0.5) / 39.
+    expected = (2 * np.arange(20) + 0.5) / 39
+    assert np.allclose(warped[:, 2:-2], expected[2:-2], atol=0.005)
     flip = Match(np.array([[-1.0, 0, 39], [0, 1, 0], [0, 0, 1]]), True, 20)
     mirrored, _ = to_ref_frame(img, flip, (20, 40), 0.5)
-    assert np.allclose(mirrored[:, 3:-3], warped[:, ::-1][:, 3:-3], atol=0.03)
+    assert np.allclose(mirrored[:, 2:-2], (1 - expected)[2:-2], atol=0.005)
+
+
+def test_to_ref_frame_mask_excludes_nan_and_black_padding():
+    img = np.full((40, 40, 3), 0.5, dtype=np.float32)
+    img[:, :10] = 0.0  # black padding, all channels
+    img[:, 10:20, 1:] = 0.0  # one live channel: still real data
+    img[:10, 30:] = np.nan
+    warped, mask = to_ref_frame(img, Match(np.eye(3), False, 20), (40, 40), 1.0)
+    assert not mask[:, :10].any() and mask[:, 10:20].all()
+    assert not mask[:10, 30:].any() and mask[10:, 30:].all()
+    assert np.isfinite(warped).all()
 
 
 def test_to_ref_frame_handles_rgb_and_mask_marks_coverage():
@@ -119,3 +133,27 @@ def test_copy_corr_nan_on_tiny_overlap():
     eye = Match(np.eye(3), False, 20)
     far = Match(np.array([[1.0, 0, 400], [0, 1, 0], [0, 0, 1]]), False, 20)
     assert np.isnan(copy_corr(img, eye, img, far, (300, 450)))
+
+
+def test_copy_corr_ignores_black_rotation_borders(star_field):
+    linear, ref_xy = scene(star_field, nebula_seed=3)
+    a = to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch, noise=0.2, seed=1)
+    b = to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch, noise=0.2, seed=2)
+    match_a = match_to(luminance(to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)), ref_xy)
+    match_b = match_to(luminance(to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch)), ref_xy)
+    # Same black border shape in both: correlates perfectly if the border is not masked out.
+    border = np.zeros(SHAPE, dtype=bool)
+    border[:, :250] = True
+    border[:120] = True
+    a[border] = 0.0
+    b[border] = 0.0
+    assert copy_corr(a, match_a, b, match_b, SHAPE) < 0.95
+
+
+def test_copy_corr_accepts_greyscale_and_nan_on_constant_channel():
+    rng = np.random.default_rng(0)
+    grey = rng.random((100, 150)).astype(np.float32)
+    eye = Match(np.eye(3), False, 20)
+    assert copy_corr(grey, eye, grey, eye, (100, 150)) == pytest.approx(1.0)
+    flat = np.full((100, 150, 3), 0.4, dtype=np.float32)
+    assert np.isnan(copy_corr(flat, eye, flat, eye, (100, 150)))
