@@ -169,3 +169,20 @@ def test_match_image_stops_at_a_strong_match(star_field):
     img, ref_xy = star_field(seed=4)
     xy, match = match_image(img, ref_xy)
     assert match is not None and match.n_inliers >= 8 and len(xy) > 0
+
+
+def test_detect_stars_retries_without_deblending_on_overflow(star_field, monkeypatch):
+    from astrobench.honesty import stars
+
+    img, _ = star_field(seed=2)
+    real, calls = stars.sep.extract, []
+
+    def flaky(*args, **kwargs):
+        calls.append(kwargs.get("deblend_nthresh"))
+        if len(calls) == 1:
+            raise Exception("object deblending overflow: limit of sub-objects reached while deblending.")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(stars.sep, "extract", flaky)
+    assert len(stars.detect_stars(img, 40)) == 40
+    assert calls == [None, 1]

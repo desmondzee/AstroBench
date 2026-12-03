@@ -23,7 +23,12 @@ def detect_stars(img: np.ndarray, max_stars: int = 300, box: int = 64, compact: 
     data = np.ascontiguousarray(img, dtype=np.float64)
     bkg = sep.Background(data, bw=box, bh=box)
     data = data - bkg.back()
-    objs = sep.extract(data, 5.0, err=bkg.globalrms, minarea=5)
+    try:
+        objs = sep.extract(data, 5.0, err=bkg.globalrms, minarea=5)
+    except Exception as e:  # noisy JPEG-edited images can exceed SEP's sub-object limit while deblending
+        if "deblending" not in str(e):
+            raise
+        objs = sep.extract(data, 5.0, err=bkg.globalrms, minarea=5, deblend_nthresh=1)  # no deblending
     objs = objs[(objs["flag"] & sep.OBJ_TRUNC) == 0]
     if compact:
         objs = objs[(objs["b"] / np.maximum(objs["a"], 1e-9) > 0.6) & (objs["a"] < 8)]
