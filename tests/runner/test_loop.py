@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from astrobench.runner.devin import ModelSpec, initial_cmd
@@ -42,6 +44,17 @@ def write(ws, png_writer):
     def _w(*slugs, bitdepth=16):
         return lambda: [png_writer(ws / "output" / s / "final.png", bitdepth=bitdepth) for s in slugs]
     return _w
+
+
+def delivered(ws, *more):
+    """Side effect: Devin's export now holds the user prompt (the task reached the model)."""
+    def _d():
+        (ws / ".astrobench").mkdir(exist_ok=True)
+        (ws / ".astrobench" / "transcript.json").write_text(
+            json.dumps({"steps": [{"source": "system", "message": "sys"}, {"source": "user", "message": "task"}]}))
+        for m in more:
+            m()
+    return _d
 
 
 class Sleeper:
@@ -157,7 +170,7 @@ def test_crash_is_treated_like_a_normal_end_and_nudged(ws, write):
 
 def test_rate_limit_pauses_and_does_not_count_pause_or_nudge(ws, write):
     sleeper = Sleeper()
-    ex = FakeExecutor([(fail(1, err="Error: rate limit exceeded", elapsed=50), write("ring")),
+    ex = FakeExecutor([(fail(1, err="Error: rate limit exceeded", elapsed=50), delivered(ws, write("ring"))),
                        (ok(30), write("m82"))])
     r = run_model(SPEC, ws, ex, SLUGS, sleep=sleeper)
     assert sleeper.calls == [1800]
@@ -169,9 +182,36 @@ def test_rate_limit_pauses_and_does_not_count_pause_or_nudge(ws, write):
 
 
 def test_rate_limit_resume_when_nothing_missing_uses_continue_text(ws, write):
-    ex = FakeExecutor([(fail(1, err="quota", elapsed=5), write("ring", "m82")), (ok(5), None)])
+    ex = FakeExecutor([(fail(1, err="quota", elapsed=5), delivered(ws, write("ring", "m82"))), (ok(5), None)])
     r = run_model(SPEC, ws, ex, SLUGS, sleep=Sleeper())
     assert ex.calls[1][0][-1] == CONTINUE_TEXT and r.exit_status == "complete"
+
+
+def test_rate_limit_before_prompt_delivered_retries_the_initial_turn(ws, write):
+    """Rate-limited before the model saw the task: `-c` would resume an empty session, so resend it."""
+    ex = FakeExecutor([(fail(1, err="Error: rate limit reached", elapsed=2), None),
+                       (fail(1, err="Error: rate limit reached", elapsed=2), None),
+                       (ok(40), delivered(ws, write("ring", "m82")))])
+    r = run_model(SPEC, ws, ex, SLUGS, sleep=Sleeper())
+    assert [c[0] for c in ex.calls] == [initial_cmd(SPEC)] * 3
+    assert [a.action for a in r.attempts] == ["initial"] * 3
+    assert r.exit_status == "complete" and len(r.pauses) == 2
+
+
+def test_rate_limit_with_transcript_lacking_user_step_retries_initial(ws):
+    (ws / ".astrobench").mkdir()
+    (ws / ".astrobench" / "transcript.json").write_text(json.dumps({"steps": [{"source": "system"}]}))
+    ex = FakeExecutor([(fail(1, err="quota", elapsed=1), None), (ok(1), None)] + [(ok(1), None)] * 5)
+    run_model(SPEC, ws, ex, SLUGS, sleep=Sleeper())
+    assert ex.calls[1][0] == initial_cmd(SPEC)
+
+
+def test_pause_is_logged(ws, write, capsys):
+    ex = FakeExecutor([(fail(1, out="Logged in as someone@example.com\nError: rate limit reached", elapsed=1), None),
+                       (ok(1), delivered(ws, write("ring", "m82")))])
+    run_model(SPEC, ws, ex, SLUGS, sleep=Sleeper())
+    err = capsys.readouterr().err
+    assert "rate limited" in err and "Error: rate limit reached" in err and "example.com" not in err
 
 
 def test_too_many_pauses_is_rate_limit_exhausted(ws):
