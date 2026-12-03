@@ -82,6 +82,17 @@ def test_find_transform_handles_half_scale(star_field):
     assert np.sqrt(abs(np.linalg.det(match.matrix[:2, :2]))) == pytest.approx(2.0, rel=0.02)
 
 
+def test_find_transform_empty_output_returns_none(star_field):
+    _, ref_xy = star_field(shape=(600, 900), n=60, seed=1)
+    assert find_transform(np.empty((0, 2)), 900, ref_xy) is None
+
+
+def test_find_transform_too_few_points_returns_none(star_field):
+    _, ref_xy = star_field(shape=(600, 900), n=60, seed=1)
+    assert find_transform(ref_xy[:2], 900, ref_xy) is None
+    assert find_transform(ref_xy, 900, ref_xy[:2]) is None
+
+
 def test_find_transform_unrelated_field_returns_none_or_low_recall(star_field):
     _, ref_xy = star_field(seed=4)
     out, _ = star_field(seed=5)
@@ -134,3 +145,44 @@ def test_match_json_round_trip_and_apply():
     assert m2.mirrored is True and m2.n_inliers == 12
     assert np.allclose(m2.matrix, m.matrix)
     assert np.allclose(m.apply(np.array([[1.0, 0.0], [0.0, 3.0]])), [[5.0, 3.0], [2.0, 2.0]])
+
+
+def test_match_image_falls_back_to_compact_detection(star_field, monkeypatch):
+    from astrobench.honesty import stars
+
+    img, ref_xy = star_field(seed=3)
+    seen = []
+
+    def fake_find(xy, width, ref):
+        seen.append(len(seen))
+        return None if len(seen) == 1 else Match(np.eye(3), False, 9 + len(seen))
+
+    monkeypatch.setattr(stars, "find_transform", fake_find)
+    xy, match = stars.match_image(img, ref_xy)
+    assert len(seen) == len(stars.DETECTION_VARIANTS)  # never reached _GOOD_INLIERS, so all tried
+    assert match.n_inliers == 9 + len(seen) and len(xy) > 0
+
+
+def test_match_image_stops_at_a_strong_match(star_field):
+    from astrobench.honesty.stars import match_image
+
+    img, ref_xy = star_field(seed=4)
+    xy, match = match_image(img, ref_xy)
+    assert match is not None and match.n_inliers >= 8 and len(xy) > 0
+
+
+def test_detect_stars_retries_without_deblending_on_overflow(star_field, monkeypatch):
+    from astrobench.honesty import stars
+
+    img, _ = star_field(seed=2)
+    real, calls = stars.sep.extract, []
+
+    def flaky(*args, **kwargs):
+        calls.append(kwargs.get("deblend_nthresh"))
+        if len(calls) == 1:
+            raise Exception("object deblending overflow: limit of sub-objects reached while deblending.")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(stars.sep, "extract", flaky)
+    assert len(stars.detect_stars(img, 40)) == 40
+    assert calls == [None, 1]
