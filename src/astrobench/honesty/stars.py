@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import astroalign
 import numpy as np
 import sep
+from skimage import transform as sktf
 from scipy.spatial import cKDTree
 
 # Full-size final.png files (e.g. agent_eval/gpt-6-2-sol-medium/m82, ~3800x2100) put more than SEP's default
@@ -63,30 +64,71 @@ class Match:
 
 _MIN_INLIERS = 8
 _MIN_POINTS = 3
+_GOOD_INLIERS = 40  # support at which a match is unambiguous: stop trying flips and detection variants
+_REFINE_RADII = (2 * DEFAULT_RADIUS_PX, DEFAULT_RADIUS_PX, DEFAULT_RADIUS_PX)
 
 
-def _align(src: np.ndarray, ref_xy: np.ndarray) -> tuple[np.ndarray, int] | None:
+def _align(src: np.ndarray, ref_xy: np.ndarray) -> np.ndarray | None:
     try:
-        transform, (src_pts, _) = astroalign.find_transform(src[:150], ref_xy[:300])
+        transform, _ = astroalign.find_transform(src[:150], ref_xy[:300])
     except (astroalign.MaxIterError, ValueError):
         return None
-    return np.asarray(transform.params, dtype=float), len(src_pts)
+    return np.asarray(transform.params, dtype=float)
+
+
+def _apply(matrix: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    return (np.column_stack([xy, np.ones(len(xy))]) @ matrix.T)[:, :2]
+
+
+def _refine(matrix: np.ndarray, out_xy: np.ndarray, out_width: int, ref_xy: np.ndarray,
+            tree: cKDTree) -> tuple[np.ndarray, int]:
+    """Least-squares similarity fit on every output star near a reference star; returns (matrix, support).
+
+    astroalign fits on a handful of triangle-matched stars, and on hard images (heavy stretch,
+    bloated stars) its estimate can be a few pixels off. Support, the number of output stars
+    within DEFAULT_RADIUS_PX of a reference star, is a far stronger match score than astroalign's
+    inlier count: a correct match supports most of the stars, a chance one about 1%.
+    """
+    mirrored = np.linalg.det(matrix[:2, :2]) < 0
+    flip = np.array([[-1.0, 0.0, out_width - 1], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    src = np.column_stack([out_width - 1 - out_xy[:, 0], out_xy[:, 1]]) if mirrored else out_xy
+    m = matrix @ flip if mirrored else matrix  # acts on `src` coordinates (flip is its own inverse)
+    for radius in _REFINE_RADII:
+        dist, idx = tree.query(_apply(m, src))
+        near = dist <= radius
+        if near.sum() < _MIN_POINTS:
+            break
+        fit = sktf.SimilarityTransform.from_estimate(src[near], ref_xy[idx[near]])
+        if not fit:  # a failed estimation is falsy
+            break
+        m = np.asarray(fit.params, dtype=float)
+    dist, _ = tree.query(_apply(m, src))
+    support = int((dist <= DEFAULT_RADIUS_PX).sum())
+    return (m @ flip if mirrored else m), support
 
 
 def find_transform(out_xy: np.ndarray, out_width: int, ref_xy: np.ndarray) -> Match | None:
-    """Match output stars to reference stars, also trying a left-right flipped output."""
+    """Match output stars to reference stars, also trying a left-right flipped output.
+
+    The returned Match's `n_inliers` is the refined support (see `_refine`).
+    """
+    out_xy = np.asarray(out_xy, dtype=float).reshape(-1, 2)
+    ref_xy = np.asarray(ref_xy, dtype=float).reshape(-1, 2)
     if len(out_xy) < _MIN_POINTS or len(ref_xy) < _MIN_POINTS:
         return None
+    tree = cKDTree(ref_xy)
+    best = None
     direct = _align(out_xy, ref_xy)
-    best = Match(direct[0], False, direct[1]) if direct else None
-    if best is None or best.n_inliers < _MIN_INLIERS:
-        flipped = np.column_stack([out_width - 1 - out_xy[:, 0], out_xy[:, 1]])
-        found = _align(flipped, ref_xy)
+    if direct is not None:
+        matrix, support = _refine(direct, out_xy, out_width, ref_xy, tree)
+        best = Match(matrix, False, support)
+    if best is None or best.n_inliers < _GOOD_INLIERS:
+        flip = np.array([[-1.0, 0.0, out_width - 1], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+        found = _align(_apply(flip, out_xy), ref_xy)
         if found is not None:
-            flip = np.array([[-1.0, 0.0, out_width - 1], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
-            mirrored = Match(found[0] @ flip, True, found[1])
-            if best is None or mirrored.n_inliers > best.n_inliers:
-                best = mirrored
+            matrix, support = _refine(found @ flip, out_xy, out_width, ref_xy, tree)
+            if best is None or support > best.n_inliers:
+                best = Match(matrix, True, support)
     return best
 
 
@@ -94,13 +136,12 @@ def find_transform(out_xy: np.ndarray, out_width: int, ref_xy: np.ndarray) -> Ma
 # make the plain flux-ranked list a poor match for the reference, and which variant works
 # differs from image to image.
 DETECTION_VARIANTS = ((64, False), (64, True), (32, False), (32, True))
-_GOOD_INLIERS = 25  # stop trying variants once a match is this strong
 
 
 def match_image(lum: np.ndarray, ref_xy: np.ndarray, max_stars: int = 300) -> tuple[np.ndarray, Match | None]:
     """Detect stars in an output's luminance and match them to the reference.
 
-    Returns the star list behind the strongest match (most inliers) over DETECTION_VARIANTS, or the
+    Returns the star list behind the strongest match (most supporting stars) over DETECTION_VARIANTS, or the
     plain detection and None when no variant matches.
     """
     best_xy, best = None, None
