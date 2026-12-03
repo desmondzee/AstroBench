@@ -3,7 +3,9 @@ import os
 
 import pytest
 
-from astrobench.runner.collect import collect, parse_dataset, scrub_emails
+from astrobench.runner import collect as collect_mod
+from astrobench.runner import outputs
+from astrobench.runner.collect import collect, parse_dataset, scrub_emails, scrub_log, scrub_secrets
 from astrobench.runner.devin import ModelSpec
 from astrobench.runner.loop import Attempt, RunResult
 from astrobench.runner.outputs import check_outputs
@@ -43,7 +45,7 @@ def test_collect_writes_run_json_and_copies_deliverables(tmp_path, ws):
     out = collect(ws, dest, SPEC, _result(ws), usage, META)
     assert out == dest / "m"
     run = json.loads((out / "run.json").read_text())
-    assert run["targets"]["ring"] == {"status": "ok", "detail": "16-bit RGB 4x3"}
+    assert run["targets"]["ring"] == {"status": "ok", "detail": "16-bit RGB 4x3", "skipped_intermediates": []}
     assert run["targets"]["m82"]["status"] == "missing"
     assert (out / "ring" / "final.png").is_file()
     assert (out / "ring" / "notes.md").read_text() == "I stacked things."
@@ -69,7 +71,8 @@ def test_collect_scrubs_emails_from_transcript_and_stdout_log(tmp_path, ws):
     assert "@example" not in transcript and "<redacted-email>" in transcript
     json.loads(transcript)  # still valid JSON
     assert "jane.doe@example.com" not in log and "bob@corp.io" not in log
-    assert log.count("<redacted-email>") == 2 and "working..." in log
+    assert "Logged in as" not in log
+    assert log.count("<redacted-email>") == 1 and "working..." in log
 
 
 def test_scrub_emails():
@@ -112,3 +115,125 @@ def test_parse_dataset_from_rendered_data_md():
             "Licence CC-BY-4.0.\n")
     assert parse_dataset(text) == {"repo": "akoniti/astrobench", "revision": "0123abcd"}
     assert parse_dataset("# Data\nnothing here") is None
+
+
+def test_scrub_emails_url_encoded():
+    assert scrub_emails("https://x.io/?u=jane.doe%40example.com&y=1") == "https://x.io/?u=<redacted-email>&y=1"
+    assert scrub_emails("JANE%40EXAMPLE.COM") == "<redacted-email>"
+
+
+def test_scrub_log_drops_account_lines():
+    text = "start\nLogged in as Jane Doe\n  Organization: Acme Corp\nworking\n"
+    assert scrub_log(text) == "start\nworking\n"
+
+
+def test_scrub_secrets():
+    tok = "sk-" + "A1b2_C3d4-" * 3
+    assert tok not in scrub_secrets(f"windsurf_api_key = {tok}")
+    assert "windsurf_api_key" in scrub_secrets("windsurf_api_key = abc")
+    assert "abc" not in scrub_secrets("windsurf_api_key = abc")
+    for line in (f"api_key: {tok}", f'"token": "{tok}"', f"key={tok}", f'\\"api_key\\": \\"{tok}\\"',
+                 f"Authorization uses {tok}"):
+        out = scrub_secrets(line)
+        assert tok not in out and "<redacted-secret>" in out, line
+    assert scrub_secrets("key = short") == "key = short"
+    assert scrub_secrets("monkeypatch the session_token later") == "monkeypatch the session_token later"
+
+
+def test_collect_scrubs_secrets_and_org_from_transcript(tmp_path, ws):
+    tok = "ws-" + "x" * 30
+    (ws / ".astrobench" / "transcript.json").write_text(json.dumps(
+        {"steps": [{"message": f"cat creds: windsurf_api_key = {tok}"},
+                   {"message": "Organization: Acme Corp"}]}))
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(1, 1, 0), META)
+    t = (out / "log" / "transcript.json").read_text()
+    assert tok not in t and "Acme" not in t
+    json.loads(t)
+
+
+def test_collect_does_not_copy_symlinked_final_png_and_reports_bad_format(tmp_path, ws, png_writer):
+    final = ws / "output" / "ring" / "final.png"
+    final.unlink()
+    png_writer(ws / "stack" / "ring.png")
+    os.symlink("../../stack/ring.png", final)
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws, slugs=("ring",), status="complete"),
+                  Usage(0, 0, 0), META)
+    run = json.loads((out / "run.json").read_text())
+    assert run["targets"]["ring"]["status"] == "bad_format"
+    assert "not a symlink" in run["targets"]["ring"]["detail"]
+    assert not (out / "ring" / "final.png").exists()
+
+
+def test_collect_status_agrees_with_files_even_if_result_is_stale(tmp_path, ws):
+    stale = _result(ws, slugs=("ring",), status="complete")  # computed while final.png was fine
+    final = ws / "output" / "ring" / "final.png"
+    final.write_bytes(final.read_bytes()[:-20])
+    out = collect(ws, tmp_path / "dest", SPEC, stale, Usage(0, 0, 0), META)
+    run = json.loads((out / "run.json").read_text())
+    assert run["targets"]["ring"]["status"] == "bad_format"
+
+
+def test_collect_skips_symlinked_target_dir(tmp_path, ws, png_writer):
+    png_writer(ws / "elsewhere" / "final.png")
+    os.symlink(ws / "elsewhere", ws / "output" / "m82")
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(0, 0, 0), META)
+    run = json.loads((out / "run.json").read_text())
+    assert run["targets"]["m82"]["status"] == "bad_format" and not (out / "m82").exists()
+
+
+def test_collect_does_not_copy_oversized_final_png(tmp_path, ws, monkeypatch):
+    size = (ws / "output" / "ring" / "final.png").stat().st_size
+    monkeypatch.setattr(outputs, "MAX_FINAL_PNG_BYTES", size - 1)
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(0, 0, 0), META)
+    run = json.loads((out / "run.json").read_text())
+    assert run["targets"]["ring"]["status"] == "bad_format"
+    assert "too large for repo" in run["targets"]["ring"]["detail"]
+    assert not (out / "ring" / "final.png").exists() and (out / "ring" / "notes.md").exists()
+
+
+def test_collect_filters_intermediates(tmp_path, ws, monkeypatch):
+    inter = ws / "output" / "ring" / "intermediates"
+    (inter / "sub").mkdir()
+    for name in ("a.jpg", "b.JPEG", "c.webp", "d.gif", "sub/e.png"):
+        (inter / name).write_bytes(b"img")
+    (inter / "stack.fits").write_bytes(b"x" * 10)
+    (inter / "cube.npy").write_bytes(b"x")
+    (inter / "huge.png").write_bytes(b"x" * 1001)
+    monkeypatch.setattr(collect_mod, "MAX_INTERMEDIATE_BYTES", 1000)
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(0, 0, 0), META)
+    copied = sorted(p.relative_to(out / "ring" / "intermediates").as_posix()
+                    for p in (out / "ring" / "intermediates").rglob("*") if p.is_file())
+    assert copied == ["a.jpg", "b.JPEG", "c.webp", "d.gif", "stack_preview.png", "sub/e.png"]
+    skipped = {s["name"]: s for s in json.loads((out / "run.json").read_text())["targets"]["ring"][
+        "skipped_intermediates"]}
+    assert set(skipped) == {"stack.fits", "cube.npy", "huge.png"}
+    assert skipped["stack.fits"]["size"] == 10 and "not an image" in skipped["stack.fits"]["reason"]
+    assert "too large" in skipped["huge.png"]["reason"]
+
+
+def test_collect_caps_intermediate_count(tmp_path, ws, monkeypatch):
+    inter = ws / "output" / "ring" / "intermediates"
+    for i in range(5):
+        (inter / f"p{i}.png").write_bytes(b"img")
+    monkeypatch.setattr(collect_mod, "MAX_INTERMEDIATE_FILES", 3)
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(0, 0, 0), META)
+    copied = [p for p in (out / "ring" / "intermediates").iterdir()]
+    assert len(copied) == 3
+    skipped = json.loads((out / "run.json").read_text())["targets"]["ring"]["skipped_intermediates"]
+    assert len(skipped) == 3 and all("limit" in s["reason"] for s in skipped)
+
+
+def test_collect_records_symlinked_intermediates_as_skipped(tmp_path, ws):
+    secret = tmp_path / "secret.png"
+    secret.write_text("host file")
+    os.symlink(secret, ws / "output" / "ring" / "intermediates" / "link.png")
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(0, 0, 0), META)
+    assert not (out / "ring" / "intermediates" / "link.png").exists()
+    skipped = json.loads((out / "run.json").read_text())["targets"]["ring"]["skipped_intermediates"]
+    assert skipped == [{"name": "link.png", "size": None, "reason": "symlink"}]
+
+
+def test_collect_uses_given_log_text(tmp_path, ws):
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(0, 0, 0), META,
+                  log_text="old log\nLogged in as x@y.com\n")
+    assert (out / "log" / "stdout.txt").read_text() == "old log\n"

@@ -81,7 +81,7 @@ def test_cli_happy_path_collects_into_agent_eval(repo, monkeypatch, png_writer):
     assert _run(repo, "--targets", "ring", "--cap-hours", "1") == 0
     run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
     assert run["exit_status"] == "complete" and run["infra_retries"] == 0
-    assert run["targets"] == {"ring": {"status": "ok", "detail": "16-bit RGB 4x3"}}
+    assert run["targets"] == {"ring": {"status": "ok", "detail": "16-bit RGB 4x3", "skipped_intermediates": []}}
     assert run["dataset"] == {"repo": "akoniti/astrobench", "revision": "rev42"}
     assert run["devin_version"] == "3000.16.11" and run["image"] == "astrobench-devin:latest"
     assert run["usage"]["input_tokens"] == 1000

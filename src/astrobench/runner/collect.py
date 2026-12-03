@@ -1,18 +1,34 @@
 """Copy a finished run's deliverables and logs into agent_eval/<model>/ and write run.json."""
 import json
+import os
 import re
 import shutil
+import stat
 from pathlib import Path
 from typing import Any
 
+from astrobench.runner import outputs
 from astrobench.runner.devin import EXPORT_PATH, CONTAINER_WORKSPACE, ModelSpec
 from astrobench.runner.loop import RunResult
-from astrobench.runner.outputs import exact_child
+from astrobench.runner.outputs import check_outputs, deliverable_path, exact_child
 from astrobench.runner.usage import Usage, estimate_cost
 
-# Devin prints "Logged in as <email>" on startup; never publish account emails.
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+# Devin prints "Logged in as <email>" / "Organization: <org>" on startup; never publish account details.
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
+                      re.IGNORECASE)
 REDACTED = "<redacted-email>"
+REDACTED_SECRET = "<redacted-secret>"
+_ACCOUNT_LINE = re.compile(r"Logged in as|Organization:")
+_ORG_VALUE = re.compile(r"(Organization:[ \t]*)[^\"\\\r\n]+")
+_WINDSURF_KEY = re.compile(r"(windsurf_api_key[\\\"']*\s*[:=]\s*[\\\"']*)[^\s\\\"']+", re.IGNORECASE)
+_KEYED_TOKEN = re.compile(r"((?:api[_-]?key|key|token)[\\\"']*\s*[:=]\s*[\\\"']*)[A-Za-z0-9_\-]{24,}",
+                          re.IGNORECASE)
+_PREFIXED_TOKEN = re.compile(r"\b(?:sk|ws)-[A-Za-z0-9_\-]{24,}")
+
+INTERMEDIATE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+MAX_INTERMEDIATE_BYTES = 25 * 1024 * 1024
+MAX_INTERMEDIATE_FILES = 200  # per target
+MAX_SKIPPED_RECORDED = 1000  # per target, to keep run.json small
 
 _DATASET_RE = re.compile(r"Hugging Face: `([^`]+)`.*?revision `([^`]+)`", re.DOTALL)
 
@@ -24,37 +40,98 @@ def scrub_emails(text: str) -> str:
     return EMAIL_RE.sub(REDACTED, text)
 
 
+def scrub_secrets(text: str) -> str:
+    """Redact the Devin API key and long sk-/ws-style tokens that follow api_key/key/token."""
+    text = _WINDSURF_KEY.sub(lambda m: m.group(1) + REDACTED_SECRET, text)
+    text = _KEYED_TOKEN.sub(lambda m: m.group(1) + REDACTED_SECRET, text)
+    return _PREFIXED_TOKEN.sub(REDACTED_SECRET, text)
+
+
+def scrub_text(text: str) -> str:
+    """Scrub emails, secrets and the organisation name; safe inside JSON strings."""
+    return scrub_secrets(scrub_emails(_ORG_VALUE.sub(lambda m: m.group(1) + "<redacted>", text)))
+
+
+def scrub_log(text: str) -> str:
+    """For plain-text logs: drop account lines entirely, then scrub the rest."""
+    kept = [line for line in text.splitlines(keepends=True) if not _ACCOUNT_LINE.search(line)]
+    return scrub_text("".join(kept))
+
+
 def parse_dataset(data_md: str) -> dict | None:
     """`{repo, revision}` from the rendered data.md line 'Hugging Face: `<repo>` (dataset), revision `<rev>`'."""
     m = _DATASET_RE.search(data_md)
     return {"repo": m.group(1), "revision": m.group(2)} if m else None
 
 
-def _copy_tree_no_symlinks(src: Path, dst: Path) -> None:
-    """Copy regular files only. Agent-made symlinks are skipped: on the host they could point anywhere."""
-    dst.mkdir(parents=True, exist_ok=True)
-    for entry in src.iterdir():
-        if entry.is_symlink():
-            continue
-        if entry.is_dir():
-            _copy_tree_no_symlinks(entry, dst / entry.name)
-        elif entry.is_file():
-            shutil.copy2(entry, dst / entry.name)
+def _real_dir(path: Path | None) -> bool:
+    try:
+        return path is not None and stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
 
 
-def _copy_deliverables(workspace: Path, dest: Path, slug: str) -> None:
-    out = exact_child(workspace, "output")
-    src = exact_child(out, slug) if out else None
-    if src is None or src.is_symlink() or not src.is_dir():
-        return
-    for name in ("final.png", "notes.md"):
-        f = exact_child(src, name)
-        if f is not None and not f.is_symlink() and f.is_file():
-            (dest / slug).mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, dest / slug / name)
-    inter = exact_child(src, "intermediates")
-    if inter is not None and not inter.is_symlink() and inter.is_dir():
-        _copy_tree_no_symlinks(inter, dest / slug / "intermediates")
+def _copy_intermediates(src: Path, dst: Path) -> list[dict]:
+    """Copy image files only (no symlinks, size and count capped). Returns what was skipped."""
+    skipped: list[dict] = []
+    copied = 0
+
+    def walk(d: Path, rel: str) -> None:
+        nonlocal copied
+        with os.scandir(d) as it:
+            entries = sorted(it, key=lambda e: e.name)
+        for e in entries:
+            name = f"{rel}{e.name}"
+            if e.is_symlink():
+                skipped.append({"name": name, "size": None, "reason": "symlink"})
+            elif e.is_dir(follow_symlinks=False):
+                walk(Path(e.path), f"{name}/")
+            elif not e.is_file(follow_symlinks=False):
+                skipped.append({"name": name, "size": None, "reason": "not a regular file"})
+            else:
+                size = e.stat(follow_symlinks=False).st_size
+                suffix = Path(e.name).suffix.lower()
+                if suffix not in INTERMEDIATE_SUFFIXES:
+                    reason = f"not an image ({suffix or 'no extension'})"
+                elif size > MAX_INTERMEDIATE_BYTES:
+                    reason = f"too large (> {MAX_INTERMEDIATE_BYTES // 2**20} MB)"
+                elif copied >= MAX_INTERMEDIATE_FILES:
+                    reason = f"file limit reached ({MAX_INTERMEDIATE_FILES} per target)"
+                else:
+                    (dst / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(e.path, dst / name, follow_symlinks=False)
+                    copied += 1
+                    continue
+                skipped.append({"name": name, "size": size, "reason": reason})
+
+    walk(src, "")
+    return skipped
+
+
+def _copy_deliverables(workspace: Path, dest: Path, slug: str) -> list[dict]:
+    """Copy final.png (only if a regular file within the size cap), notes.md and intermediates/.
+
+    Mirrors outputs.check_target, so a target reported ok always has its final.png copied.
+    """
+    final, _ = deliverable_path(workspace, slug, "final.png")
+    if final is not None and final.lstat().st_size <= outputs.MAX_FINAL_PNG_BYTES:
+        (dest / slug).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(final, dest / slug / "final.png", follow_symlinks=False)
+    notes, _ = deliverable_path(workspace, slug, "notes.md")
+    if notes is not None:
+        (dest / slug).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(notes, dest / slug / "notes.md", follow_symlinks=False)
+    out = exact_child(Path(workspace), "output")
+    target = exact_child(out, slug) if _real_dir(out) else None
+    inter = exact_child(target, "intermediates") if _real_dir(target) else None
+    return _copy_intermediates(inter, dest / slug / "intermediates") if _real_dir(inter) else []
+
+
+def _target_entry(o, skipped: list[dict]) -> dict:
+    entry = {"status": o.status, "detail": o.detail, "skipped_intermediates": skipped[:MAX_SKIPPED_RECORDED]}
+    if len(skipped) > MAX_SKIPPED_RECORDED:
+        entry["skipped_intermediates_total"] = len(skipped)
+    return entry
 
 
 def _stdout_log(result: RunResult) -> str:
@@ -65,11 +142,16 @@ def _stdout_log(result: RunResult) -> str:
             f"{' | TIMED OUT' if a.timed_out else ''} ===\n"
             f"$ {' '.join(a.cmd)}\n--- stdout ---\n{a.stdout}\n--- stderr ---\n{a.stderr}\n"
         )
-    return scrub_emails("\n".join(parts))
+    return "\n".join(parts)
 
 
 def collect(workspace: Path, dest_root: Path, model: ModelSpec, result: RunResult, usage: Usage,
-            meta: dict[str, Any], overwrite: bool = False) -> Path:
+            meta: dict[str, Any], overwrite: bool = False, log_text: str | None = None) -> Path:
+    """Copy deliverables and logs into dest_root/<model.slug>/ and write run.json.
+
+    Target statuses are re-checked from the workspace now, so run.json always matches what was copied.
+    `log_text` replaces the stdout log built from result.attempts (used when re-collecting).
+    """
     workspace = Path(workspace)
     dest = Path(dest_root) / model.slug
     if dest.exists():
@@ -78,15 +160,15 @@ def collect(workspace: Path, dest_root: Path, model: ModelSpec, result: RunResul
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
 
-    for slug in result.outputs:
-        _copy_deliverables(workspace, dest, slug)
+    target_outputs = check_outputs(workspace, list(result.outputs))
+    skipped = {slug: _copy_deliverables(workspace, dest, slug) for slug in target_outputs}
 
     log = dest / "log"
     log.mkdir()
     transcript = workspace / TRANSCRIPT_REL
     if transcript.is_file() and not transcript.is_symlink():
-        (log / "transcript.json").write_text(scrub_emails(transcript.read_text(errors="replace")))
-    (log / "stdout.txt").write_text(_stdout_log(result))
+        (log / "transcript.json").write_text(scrub_text(transcript.read_text(errors="replace")))
+    (log / "stdout.txt").write_text(scrub_log(_stdout_log(result) if log_text is None else log_text))
 
     run = {
         "model_slug": model.slug,
@@ -114,7 +196,7 @@ def collect(workspace: Path, dest_root: Path, model: ModelSpec, result: RunResul
             "output": model.price_out_per_mtok,
         },
         "est_cost_usd": estimate_cost(usage, model),
-        "targets": {s: {"status": o.status, "detail": o.detail} for s, o in result.outputs.items()},
+        "targets": {s: _target_entry(o, skipped[s]) for s, o in target_outputs.items()},
         "dataset": meta.get("dataset"),
         "attempts": [
             {"action": a.action, "exit_code": a.exit_code, "kind": a.kind,
