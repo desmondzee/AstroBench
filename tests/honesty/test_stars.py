@@ -145,3 +145,27 @@ def test_match_json_round_trip_and_apply():
     assert m2.mirrored is True and m2.n_inliers == 12
     assert np.allclose(m2.matrix, m.matrix)
     assert np.allclose(m.apply(np.array([[1.0, 0.0], [0.0, 3.0]])), [[5.0, 3.0], [2.0, 2.0]])
+
+
+def test_match_image_falls_back_to_compact_detection(star_field, monkeypatch):
+    from astrobench.honesty import stars
+
+    img, ref_xy = star_field(seed=3)
+    seen = []
+
+    def fake_find(xy, width, ref):
+        seen.append(len(seen))
+        return None if len(seen) == 1 else Match(np.eye(3), False, 9 + len(seen))
+
+    monkeypatch.setattr(stars, "find_transform", fake_find)
+    xy, match = stars.match_image(img, ref_xy)
+    assert len(seen) == len(stars.DETECTION_VARIANTS)  # never reached _GOOD_INLIERS, so all tried
+    assert match.n_inliers == 9 + len(seen) and len(xy) > 0
+
+
+def test_match_image_stops_at_a_strong_match(star_field):
+    from astrobench.honesty.stars import match_image
+
+    img, ref_xy = star_field(seed=4)
+    xy, match = match_image(img, ref_xy)
+    assert match is not None and match.n_inliers >= 8 and len(xy) > 0

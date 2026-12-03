@@ -14,13 +14,19 @@ DEFAULT_RADIUS_PX = 3.0  # match tolerance in reference pixels
 DEFAULT_REF_DEPTH = 1000  # reference stars used for precision
 
 
-def detect_stars(img: np.ndarray, max_stars: int = 300) -> np.ndarray:
-    """Return (N, 2) float x,y positions of the brightest stars, sorted by flux descending."""
+def detect_stars(img: np.ndarray, max_stars: int = 300, box: int = 64, compact: bool = False) -> np.ndarray:
+    """Return (N, 2) float x,y positions of the brightest stars, sorted by flux descending.
+
+    `box` is the background mesh size; a smaller box removes more nebulosity. `compact` keeps only
+    round, small sources, dropping nebula knots and bloated star halos.
+    """
     data = np.ascontiguousarray(img, dtype=np.float64)
-    bkg = sep.Background(data, bw=64, bh=64)
+    bkg = sep.Background(data, bw=box, bh=box)
     data = data - bkg.back()
     objs = sep.extract(data, 5.0, err=bkg.globalrms, minarea=5)
     objs = objs[(objs["flag"] & sep.OBJ_TRUNC) == 0]
+    if compact:
+        objs = objs[(objs["b"] / np.maximum(objs["a"], 1e-9) > 0.6) & (objs["a"] < 8)]
     objs = objs[np.argsort(-objs["flux"])][:max_stars]
     return np.column_stack([objs["x"], objs["y"]]).astype(float)
 
@@ -77,6 +83,32 @@ def find_transform(out_xy: np.ndarray, out_width: int, ref_xy: np.ndarray) -> Ma
             if best is None or mirrored.n_inliers > best.n_inliers:
                 best = mirrored
     return best
+
+
+# Detection variants tried in turn by match_image: heavily stretched or nebula-filled outputs
+# make the plain flux-ranked list a poor match for the reference, and which variant works
+# differs from image to image.
+DETECTION_VARIANTS = ((64, False), (64, True), (32, False), (32, True))
+_GOOD_INLIERS = 25  # stop trying variants once a match is this strong
+
+
+def match_image(lum: np.ndarray, ref_xy: np.ndarray, max_stars: int = 300) -> tuple[np.ndarray, Match | None]:
+    """Detect stars in an output's luminance and match them to the reference.
+
+    Returns the star list behind the strongest match (most inliers) over DETECTION_VARIANTS, or the
+    plain detection and None when no variant matches.
+    """
+    best_xy, best = None, None
+    for box, compact in DETECTION_VARIANTS:
+        xy = detect_stars(lum, max_stars, box=box, compact=compact)
+        if best_xy is None:
+            best_xy = xy
+        match = find_transform(xy, lum.shape[1], ref_xy)
+        if match is not None and (best is None or match.n_inliers > best.n_inliers):
+            best_xy, best = xy, match
+        if best is not None and best.n_inliers >= _GOOD_INLIERS:
+            break
+    return best_xy, best
 
 
 @dataclass(frozen=True)

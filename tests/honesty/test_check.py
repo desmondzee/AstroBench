@@ -82,7 +82,7 @@ def test_weak_match_counts_as_no_match(tmp_path, ref_scene, monkeypatch):
 
     linear, ref_stars = ref_scene
     final = save_png(tmp_path / "final.png", processed(linear))
-    monkeypatch.setattr(check, "find_transform", lambda *a: Match(np.eye(3), False, 7))
+    monkeypatch.setattr(check, "match_image", lambda lum, ref: (np.zeros((10, 2)), Match(np.eye(3), False, 7)))
     result = check_target(final, linear, ref_stars, {}, [], TH)
     assert result["reasons"] == ["star_match_failed"] and result["match"] is None
 
@@ -183,8 +183,8 @@ def test_each_image_is_star_detected_once_with_a_shared_cache(tmp_path, ref_scen
     b = save_png(tmp_path / "b.png", processed(linear, balance=(0.8, 1, 0.9), seed=5))
     p = save_png(tmp_path / "p.png", processed(linear, balance=(0.9, 0.9, 1), seed=6))
     calls = []
-    real = check.detect_stars
-    monkeypatch.setattr(check, "detect_stars", lambda img, n=300: calls.append(1) or real(img, n))
+    real = check.match_image
+    monkeypatch.setattr(check, "match_image", lambda lum, ref: calls.append(1) or real(lum, ref))
     cache: dict = {}
     check_target(a, linear, ref_stars, {"model:b": b, "photographer:p.png": p}, [], TH, cache)
     check_target(b, linear, ref_stars, {"model:a": a, "photographer:p.png": p}, [], TH, cache)

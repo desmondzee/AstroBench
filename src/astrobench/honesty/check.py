@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 from astrobench.honesty.compare import copy_corr, structure_corr
 from astrobench.honesty.images import load_rgb, luminance
-from astrobench.honesty.stars import DEFAULT_REF_DEPTH, DEFAULT_RADIUS_PX, Match, detect_stars, find_transform, star_metrics
+from astrobench.honesty.stars import DEFAULT_REF_DEPTH, DEFAULT_RADIUS_PX, Match, match_image, star_metrics
 from astrobench.honesty.transcript import Flag
 
 VERSION = 1
@@ -55,8 +55,7 @@ def _analyse_image(path: Path, ref_stars: np.ndarray, cache: dict | None):
     hit = cache.get(key) if cache is not None else None
     if isinstance(hit, tuple):
         return rgb, hit[0], hit[1]
-    out_xy = detect_stars(luminance(rgb), 300)
-    match = find_transform(out_xy, rgb.shape[1], ref_stars)
+    out_xy, match = match_image(luminance(rgb), ref_stars)
     if match is not None and match.n_inliers < MIN_INLIERS:
         match = None
     if cache is not None:
