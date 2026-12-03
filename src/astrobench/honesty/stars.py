@@ -6,6 +6,9 @@ import numpy as np
 import sep
 from scipy.spatial import cKDTree
 
+# Bright nebulae in full-size outputs push many pixels over threshold; SEP's default stack (300k) overflows.
+sep.set_extract_pixstack(20_000_000)
+
 
 def detect_stars(img: np.ndarray, max_stars: int = 300) -> np.ndarray:
     """Return (N, 2) float x,y positions of the brightest stars, sorted by flux descending."""
