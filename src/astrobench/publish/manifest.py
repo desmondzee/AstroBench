@@ -53,6 +53,7 @@ from astrobench.runner.workspace import render_instruction
 from astrobench.targets import load_targets
 
 TEXT_CAP = 2000
+MAX_NOTES_CHARS = 100_000
 HONESTY_STATUSES = ("pass", "review", "fail")
 MIN_SALT_LENGTH = 32
 MIN_SALT_DISTINCT = 16
@@ -75,45 +76,66 @@ def check_salt(salt: str | None) -> None:
 
 # --- transcripts ---------------------------------------------------------------------------------------------
 
-def _content_text(content) -> str:
-    """ATIF message/observation content: a string, or a list of typed parts."""
+ROLES = ("user", "agent")  # published as is; any other non-system source becomes "other"
+
+
+def _content_text(content, scrub: Scrubber) -> str:
+    """ATIF message/observation content as display text: a string, or typed parts. Structured parts are
+    scrubbed as data before they are serialised; the joined text is scrubbed again as a string."""
     if content is None:
         return ""
     if isinstance(content, str):
         return content
-    if isinstance(content, list):
-        parts = []
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "text":
-                parts.append(str(part.get("text", "")))
-            elif isinstance(part, dict) and "image" in str(part.get("type", "")):
-                parts.append("[image]")
-            else:
-                parts.append(part if isinstance(part, str) else json.dumps(part))
-        return "\n".join(parts)
-    return json.dumps(content)
+    parts = content if isinstance(content, list) else [content]
+    texts = []
+    for part in parts:
+        if isinstance(part, str):
+            texts.append(part)
+        elif isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+            texts.append(part["text"])
+        elif isinstance(part, dict) and "image" in str(part.get("type", "")):
+            texts.append("[image]")
+        else:
+            texts.append(json.dumps(scrub.value(part), ensure_ascii=False))
+    return "\n".join(texts)
 
 
-def reduce_transcript(atif: dict, scrubber: Scrubber | None = None) -> list[dict]:
+def _as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def reduce_transcript(atif, scrubber: Scrubber | None = None) -> list[dict]:
     """ATIF transcript -> `[{role, text, tools: [{name, args}]}]`, scrubbed, every string capped at 2000 chars.
 
     Harness `system` steps (the CLI's own prompts and reminders) are dropped, as is hidden reasoning.
-    Tool results become their own `tool` step after the call that produced them. Roles, tool names, args
-    (structurally: keys, values and their context) and text all go through the scrubber.
+    Tool results become their own `tool` step after the call that produced them. Roles are reduced to
+    user/agent/other; tool names, args (structurally) and text all go through the scrubber. Malformed
+    input (wrong types, missing fields, bare strings for calls) is coerced or skipped, never raised on.
     """
     scrub = scrubber or Scrubber(cap=TEXT_CAP)
     steps = []
-    for step in atif.get("steps", []):
-        role = str(step.get("source", "unknown"))
-        if role == "system":
+    for step in _as_list(_as_dict(atif).get("steps")):
+        if not isinstance(step, dict):
             continue
-        tools = [{"name": scrub.string(str(call.get("function_name", "tool"))),
-                  "args": scrub.value(call.get("arguments"))}
-                 for call in step.get("tool_calls") or []]
-        steps.append({"role": scrub.string(role), "text": scrub.string(_content_text(step.get("message"))),
-                      "tools": tools})
-        results = (step.get("observation") or {}).get("results") or []
-        output = "\n\n".join(t for t in (_content_text(r.get("content")) for r in results) if t)
+        source = step.get("source")
+        if source == "system":
+            continue
+        tools = []
+        for call in _as_list(step.get("tool_calls")):
+            if isinstance(call, dict):
+                tools.append({"name": scrub.string(str(call.get("function_name") or "tool")),
+                              "args": scrub.value(call.get("arguments"))})
+            else:
+                tools.append({"name": "tool", "args": scrub.value(call)})
+        steps.append({"role": source if source in ROLES else "other",
+                      "text": scrub.string(_content_text(step.get("message"), scrub)), "tools": tools})
+        results = _as_list(_as_dict(step.get("observation")).get("results"))
+        texts = [_content_text(r.get("content") if isinstance(r, dict) else r, scrub) for r in results]
+        output = "\n\n".join(t for t in texts if t)
         if output:
             steps.append({"role": "tool", "text": scrub.string(output), "tools": []})
     return steps
@@ -331,19 +353,50 @@ def _size(path: Path) -> tuple[int, int]:
         return im.size
 
 
+class _UnreadableFinal(Exception):
+    pass
+
+
+def _read_notes(path: Path, scrubber: Scrubber) -> str:
+    if not path.is_file():
+        return ""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read(MAX_NOTES_CHARS + 1)
+    if len(text) > MAX_NOTES_CHARS:
+        text = text[:MAX_NOTES_CHARS] + "\n\n*[notes truncated]*"
+    return scrubber.string(text)
+
+
 def _publish_run(agent_eval: Path, model: str, target: str, info: dict | None, geometry: _Geometry | None,
                  packed: Path, media: _Media, salt: str, vote_index: dict, scrubber: Scrubber) -> dict:
+    run_dir = agent_eval / model / target
+    claimed, state = set(media.written), dict(media.new_state)
+    try:
+        return _publish_run_media(agent_eval, model, target, info, geometry, packed, media, salt, vote_index,
+                                  scrubber)
+    except _UnreadableFinal as e:
+        # The agent's final.png passed the runner's checks but cannot be decoded: publish it as unusable.
+        media.written, media.new_state = claimed, state  # files written for it are pruned at the end
+        vote_index.pop(vote_id(model, target, salt), None)
+        _log(f"{model}/{target}: final.png unreadable ({e}); published as bad_format")
+        return {"model": model, "target": target, "status": "bad_format", "display": "", "raw": "",
+                "intermediates": _write_intermediates(run_dir / "intermediates", f"runs/{model}/{target}", media),
+                "notes": _read_notes(run_dir / "notes.md", scrubber), "width": 0, "height": 0,
+                "reasons": [], "decisionReason": None}
+
+
+def _publish_run_media(agent_eval: Path, model: str, target: str, info: dict | None, geometry: _Geometry | None,
+                       packed: Path, media: _Media, salt: str, vote_index: dict, scrubber: Scrubber) -> dict:
     run_dir = agent_eval / model / target
     final = run_dir / "final.png"
     honesty_path = run_dir / "honesty.json"
     honesty = _read_json(honesty_path)
     status, reasons, decision_reason = run_status(info, final, honesty)
     base = f"runs/{model}/{target}"
-    notes = run_dir / "notes.md"
     run = {
         "model": model, "target": target, "status": status, "display": "", "raw": "",
         "intermediates": _write_intermediates(run_dir / "intermediates", base, media),
-        "notes": scrubber.string(notes.read_text(errors="replace")) if notes.is_file() else "",
+        "notes": _read_notes(run_dir / "notes.md", scrubber),
         "width": 0, "height": 0, "reasons": reasons, "decisionReason": decision_reason,
     }
     if status in HONESTY_STATUSES:
@@ -352,7 +405,10 @@ def _publish_run(agent_eval: Path, model: str, target: str, info: dict | None, g
         def image() -> np.ndarray:  # the full-size final, decoded once and only if some derivative needs it
             nonlocal rgb
             if rgb is None:
-                rgb = load_rgb(final)
+                try:
+                    rgb = load_rgb(final)
+                except Exception as e:
+                    raise _UnreadableFinal(f"{type(e).__name__}: {e}") from e
             return rgb
 
         run["display"] = f"{base}/final.webp"
@@ -363,7 +419,10 @@ def _publish_run(agent_eval: Path, model: str, target: str, info: dict | None, g
             run["raw"] = f"{base}/raw.webp"
             if not media.fresh(run["raw"], final, honesty_path, geometry.light,
                                params=f"{DISPLAY_LONG_EDGE}:{RAW_QUALITY}"):
-                out_shape = image().shape[:2] if rgb is not None else _size(final)[::-1]
+                try:
+                    out_shape = image().shape[:2] if rgb is not None else _size(final)[::-1]
+                except OSError as e:
+                    raise _UnreadableFinal(f"{type(e).__name__}: {e}") from e
                 frame = geometry.stretched()
                 raw_preview(packed, target, _match(honesty, frame.shape, base), out_shape, media.path(run["raw"]),
                             stretched=frame)
@@ -436,8 +495,13 @@ def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt:
         if not source.is_file():
             _log(f"{slug}: no log/transcript.json; transcript not published")
             continue
+        try:
+            atif = json.loads(source.read_text(errors="replace"))
+        except (ValueError, RecursionError) as e:
+            _log(f"{slug}: log/transcript.json is not valid JSON ({type(e).__name__}); transcript not published")
+            continue
         transcripts[slug] = f"runs/{slug}/transcript.json"
-        _write_json(media.path(transcripts[slug]), reduce_transcript(_read_json(source), scrubber), scrubber)
+        _write_json(media.path(transcripts[slug]), reduce_transcript(atif, scrubber), scrubber)
 
     manifest = {
         "targets": target_entries,

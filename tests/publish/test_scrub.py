@@ -1,8 +1,9 @@
 import json
+import time
 
 import pytest
 
-from astrobench.publish.scrub import REDACTED, Scrubber, load_exact_secrets
+from astrobench.publish.scrub import REDACTED, TOO_DEEP, Scrubber, load_exact_secrets
 
 S = "hunter2-Xk9vQ"  # a short, low-entropy password: only context can find it
 LONG = "Zq3xV8mK2pL9wR4tY7uI1oP6aS5dF0gH"  # 32 chars, mixed classes
@@ -114,3 +115,121 @@ def test_exact_secrets_are_replaced_everywhere(tmp_path, monkeypatch):
 def test_strings_are_capped_after_scrubbing():
     out = Scrubber(cap=50).value({"k" * 80: "v" * 80, "list": ["w" * 80]})
     assert all(len(k) <= 50 for k in out) and len(out["list"][0]) <= 50
+
+
+# --- fix round 3: every failing case from the adversarial re-review (adv.py, adv2.py, adv3.py) ---------------
+
+ADV_LEAKS = {
+    # name: (input, secret that must not survive)
+    "url ?key=": ("https://maps.googleapis.com/x?key=abcd1234efgh&q=1", "abcd1234efgh"),
+    "export quoted multiword": ('export FOO_TOKEN="correct horse battery"', "horse battery"),
+    "export DB_PASS": ("export DB_PASS=hunter2hunter2", "hunter2hunter2"),
+    "PGPASSWORD": ("PGPASSWORD=hunter2 psql", "hunter2"),
+    "json-in-string escaped": (json.dumps({"inner": json.dumps({"password": "hunter2xx"})}), "hunter2xx"),
+    "json-in-string escaped (as str)": ('{\\"password\\": \\"hunter2xx\\"}', "hunter2xx"),
+    "split list": (["--api", "key=abc"], "abc"),
+    "header tuple list": ([["X-Api-Key", "shortkey123"]], "shortkey123"),
+    "curl -u": ("curl -u admin:hunter2 http://localhost:8080", "hunter2"),
+    "curl -u list": (["curl", "-u", "admin:hunter2", "http://x"], "hunter2"),
+    "url creds no tld": ("git clone http://admin:hunter2@localhost/repo", "hunter2"),
+    "mysql -p list": (["mysql", "-p", "hunter2"], "hunter2"),
+    "mysql -pPASS glued": (["/usr/bin/mysql", "-phunter2", "db"], "hunter2"),
+    "psql -p list": (["psql", "-p", "hunter2"], "hunter2"),
+    "--pass list": (["--pass", "hunter2"], "hunter2"),
+    "chained flags": (["--token", "--password", "hunter2"], "hunter2"),
+    "name/value DB_PASS": ({"name": "DB_PASS", "value": "hunter2"}, "hunter2"),
+    "unicode fullwidth": ("token＝hunter2", "hunter2"),
+    "presign signature": ("https://b.s3.amazonaws.com/o?X-Amz-Algorithm=AWS4&X-Amz-Signature=" + "a" * 32 + "b" * 32,
+                          "a" * 32),
+    "password colon space phrase": ("password: my secret phrase", "my secret phrase"),
+    "password phrase tail": ("password: my secret phrase", "secret phrase"),
+    "yaml nested": ("auth:\n  password: hunter2", "hunter2"),
+    "yaml credentials list": ("auth:\n  password: hunter2\ncredentials:\n  - hunter3", "hunter3"),
+    "private key pem": ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+                        "IBAAKCAQEA"),
+    "quoted password": ('password = "hunter2"', "hunter2"),
+    "single-quoted phrase": ("password='a b'", "a b"),
+    "json part api_key list": ({"type": "json", "data": {"api_key": ["abc12345"]}}, "abc12345"),
+    "json part token dict": ({"type": "json", "data": {"token": {"v": "abc12345"}}}, "abc12345"),
+    "json part secret number": ({"type": "json", "data": {"secret": 12345678}}, "12345678"),
+    "dict content": ({"password": "hunter2", "token": ["x1y2z3"]}, "x1y2z3"),
+    "json string args": ('{"password": "hunter2"}', "hunter2"),
+    "name/value API_TOKEN part": ({"type": "json", "data": {"name": "API_TOKEN", "value": "hunter2"}}, "hunter2"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(ADV_LEAKS))
+def test_adversarial_leaks_are_closed(name):
+    value, secret = ADV_LEAKS[name]
+    out = json.dumps(Scrubber(cap=2000).value(value), ensure_ascii=False)
+    assert secret not in out, out
+
+
+def test_yaml_parent_does_not_swallow_the_next_key():
+    out = Scrubber().string("auth:\n  password: hunter2\nname: kept\n")
+    assert "hunter2" not in out and "name: kept" in out and out.startswith("auth:\n")
+
+
+@pytest.mark.parametrize("text", ["the test is passing", "bypass the cache", "compass heading 3.0",
+                                  "def get_token():\n    return compute()", "python -u script.py"])
+def test_pass_and_flag_rules_have_no_false_positives(text):
+    assert Scrubber().string(text) == text
+
+
+RESIDUAL = {  # documented limitations: only the exact-secret pass (--redact-file) catches these
+    "32hex unkeyed": ("curl -H 'X-Foo: 0123456789abcdef0123456789abcdef'", "0123456789abcdef0123456789abcdef"),
+    "40hex after a non-sensitive name": ("GITHUB_PAT 0123456789abcdef0123456789abcdef01234567",
+                                         "0123456789abcdef0123456789abcdef01234567"),
+    "positional login()": ("client.login('abcdefghijklmnop')", "abcdefghijklmnop"),
+    "url-encoded exact secret": ("Xq7secretEXACT%76alue99", "Xq7secretEXACT%76alue99"),
+    "base64-wrapped user:pass": ("echo aHVudGVyMjpodW50ZXIy | base64 -d", "aHVudGVyMjpodW50ZXIy"),
+    "short secret as a dict key": ({"hunter2pass": 1}, "hunter2pass"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RESIDUAL))
+@pytest.mark.xfail(strict=True, reason="residual limitation, documented in scrub.py; --redact-file is the backstop")
+def test_residual_limitations(name):
+    value, secret = RESIDUAL[name]
+    out = json.dumps(Scrubber(["Xq7secretEXACTvalue99"], cap=2000).value(value))
+    assert secret not in out
+
+
+def test_exact_secret_is_the_backstop_for_residual_shapes():
+    secret = "abcdefghijklmnop"
+    assert secret not in Scrubber([secret]).string(f"client.login('{secret}')")
+
+
+def test_deep_nesting_is_truncated_not_crashed():
+    value = "x"
+    for _ in range(600):
+        value = {"a": value}
+    out = Scrubber().value(value)
+    text = json.dumps(out)
+    assert TOO_DEEP in text and text.count("{") <= 60
+    deep_list = json.loads("[" * 600 + "]" * 600)
+    json.dumps(Scrubber().value(deep_list))
+    json.dumps(Scrubber().string("[" * 5000 + "]" * 5000))  # too deep for json.loads: kept as text
+
+
+def test_nan_and_inf_become_null():
+    out = Scrubber().value({"x": float("nan"), "y": [float("inf"), -float("inf")], "z": 1.5})
+    assert out == {"x": None, "y": [None, None], "z": 1.5}
+    json.dumps(out, allow_nan=False)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: "a" * 80_000,
+    lambda: "token" * 16_000,
+    lambda: "aB3+" * 20_000,
+    lambda: "x@" + "a" * 80_000,
+    lambda: "?" + "a" * 80_000,
+    lambda: "tokentoken" * 8_000 + "\n:",
+    lambda: "Basic " + "a" * 80_000,
+])
+def test_huge_strings_are_fast(make):
+    text = make()
+    for scrubber in (Scrubber(cap=2000), Scrubber()):  # transcript (windowed) and notes (whole string)
+        start = time.perf_counter()
+        scrubber.string(text)
+        assert time.perf_counter() - start < 1.0

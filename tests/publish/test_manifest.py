@@ -442,3 +442,82 @@ def test_build_state_links_no_ids_to_models(world):
     model, target = index[vid]["model"], index[vid]["target"]
     assert entries[f"v/{vid}.webp"] != entries[f"runs/{model}/{target}/final.webp"]
     assert "final.png" not in state and "agent_eval" not in state
+
+
+# --- fix round 3: robustness ---------------------------------------------------------------------------------
+
+def test_tool_result_parts_are_scrubbed_before_serialising():
+    atif = {"steps": [{"source": "agent", "message": "x", "observation": {"results": [{"content": [
+        {"type": "json", "data": {"api_key": ["abc12345"], "token": {"v": "def67890"}, "secret": 12345678}},
+        {"type": "json", "data": {"name": "API_TOKEN", "value": "hunter2"}},
+        {"type": "text", "text": "password: my secret phrase"},
+    ]}]}}]}
+    text = json.dumps(reduce_transcript(atif))
+    for secret in ("abc12345", "def67890", "12345678", "hunter2", "secret phrase"):
+        assert secret not in text
+
+
+def test_role_tool_name_and_string_args_are_scrubbed():
+    atif = {"steps": [{"source": "hunter2pass_role", "message": "hi", "tool_calls": [
+        {"function_name": "sk-abcdefghijklmnopqrstuvwxyz0123", "arguments": '{"password": "hunter2"}'},
+        "curl -u admin:hunter2 http://x",
+    ]}]}
+    [step] = reduce_transcript(atif)
+    text = json.dumps(step)
+    assert step["role"] == "other" and "hunter2" not in text and "sk-abcdefghij" not in text
+
+
+@pytest.mark.parametrize("atif", [
+    None, [], "steps", {"steps": None}, {"steps": "x"}, {"steps": [None, 3, "x", []]},
+    {"steps": [{"source": "agent"}]},
+    {"steps": [{"source": "agent", "message": None, "tool_calls": None, "observation": None}]},
+    {"steps": [{"source": "agent", "message": 7, "tool_calls": ["x", None, 3], "observation": "x"}]},
+    {"steps": [{"source": "agent", "observation": {"results": [None, "out", 5, {"content": None}]}}]},
+    {"steps": [{"source": "agent", "observation": {"results": {"content": "not a list"}}}]},
+    {"steps": [{"source": "agent", "observation": {"results": [{"content": [None, 1, {"type": "image"}]}]}}]},
+    {"steps": [{"source": ["agent"], "message": {"text": "x"}, "tool_calls": {"function_name": "x"}}]},
+])
+def test_malformed_transcripts_are_coerced_not_raised(atif):
+    steps = reduce_transcript(atif)
+    json.dumps(steps, allow_nan=False)
+    assert all(s["role"] in ("user", "agent", "other", "tool") for s in steps)
+
+
+def test_nan_inf_and_deep_args_survive_the_build(world):
+    path = world["agent_eval"] / "beta-medium" / "log" / "transcript.json"
+    atif = json.loads(path.read_text())
+    deep = "x"
+    for _ in range(600):
+        deep = {"a": deep}
+    atif["steps"].append({"source": "agent", "message": "x", "tool_calls": [
+        {"function_name": "f", "arguments": {"nan": float("nan"), "inf": float("inf"), "deep": deep}},
+    ], "observation": {"results": [None, {"content": [{"type": "json", "data": {"v": float("-inf")}}]}]}})
+    path.write_text(json.dumps(atif))  # json writes NaN/Infinity, which json.loads reads back as floats
+    _build(world)
+    text = (world["out_media"] / "runs/beta-medium/transcript.json").read_text()
+    data = json.loads(text, parse_constant=lambda c: pytest.fail(f"non-standard JSON constant {c}"))
+    args = data[-1]["tools"][0]["args"] if data[-1]["role"] != "tool" else data[-2]["tools"][0]["args"]
+    assert args["nan"] is None and args["inf"] is None and "<truncated: too deep>" in text
+
+
+def test_unreadable_transcript_is_skipped_not_fatal(world):
+    (world["agent_eval"] / "beta-medium" / "log" / "transcript.json").write_text("{not json")
+    manifest, _ = _build(world)
+    assert not (world["out_media"] / "runs/beta-medium/transcript.json").exists()
+    assert _run(manifest, "beta-medium", "california")["status"] == "pass"
+
+
+def test_long_notes_are_truncated_with_a_note(world):
+    notes = world["agent_eval"] / "alpha-medium" / "california" / "notes.md"
+    notes.write_text("# notes\n\n" + "word " * 50_000)
+    manifest, _ = _build(world)
+    text = _run(manifest, "alpha-medium", "california")["notes"]
+    assert len(text) < 101_000 and text.endswith("*[notes truncated]*")
+
+
+def test_unreadable_final_is_bad_format_not_a_crash(world):
+    (world["agent_eval"] / "alpha-medium" / "california" / "final.png").write_bytes(b"not a png")
+    manifest, index = _build(world)
+    run = _run(manifest, "alpha-medium", "california")
+    assert run["status"] == "bad_format"
+    assert not any(e["model"] == "alpha-medium" and e["target"] == "california" for e in index.values())
