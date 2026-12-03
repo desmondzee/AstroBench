@@ -4,6 +4,8 @@ import mimetypes
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from astrobench.publish import MANAGED_DIRS
+
 CACHE_CONTROL = "public, max-age=3600"
 _CONTENT_TYPES = {".webp": "image/webp", ".json": "application/json"}
 
@@ -12,7 +14,8 @@ _CONTENT_TYPES = {".webp": "image/webp", ".json": "application/json"}
 class UploadSummary:
     uploaded: list[str] = field(default_factory=list)
     unchanged: int = 0
-    remote_only: list[str] = field(default_factory=list)  # reported, never deleted
+    remote_only: list[str] = field(default_factory=list)  # not in the local tree, left in place
+    deleted: list[str] = field(default_factory=list)  # removed by `prune` (or would be, on a dry run)
 
 
 def _key(prefix: str, rel: str) -> str:
@@ -52,10 +55,12 @@ def _unchanged(path: Path, remote: tuple[str, int] | None) -> bool:
     return etag == _md5(path)
 
 
-def upload(client, media: Path, bucket: str, prefix: str, dry_run: bool = False) -> UploadSummary:
+def upload(client, media: Path, bucket: str, prefix: str, dry_run: bool = False, prune: bool = False) -> UploadSummary:
     """Put every file under `media` at `<prefix>/<relative path>` unless the bucket already has it.
 
     Single-request puts keep each object's ETag equal to its MD5, so the next run can compare them.
+    With `prune`, remote objects under the build-managed folders (v/ z/ h/ runs/ targets/) that no longer
+    exist locally are deleted; anything else under the prefix is only reported.
     """
     media = Path(media)
     remote = list_remote(client, bucket, prefix)
@@ -74,5 +79,17 @@ def upload(client, media: Path, bucket: str, prefix: str, dry_run: bool = False)
                 client.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type,
                                   CacheControl=CACHE_CONTROL)
         summary.uploaded.append(key)
-    summary.remote_only = sorted(set(remote) - local_keys)
+
+    stale = sorted(set(remote) - local_keys)
+    managed = tuple(_key(prefix, f"{name}/") for name in MANAGED_DIRS)
+    summary.deleted = [k for k in stale if k.startswith(managed)] if prune else []
+    summary.remote_only = [k for k in stale if k not in set(summary.deleted)]
+    if not dry_run:
+        for start in range(0, len(summary.deleted), 1000):  # the API's per-request limit
+            batch = summary.deleted[start:start + 1000]
+            result = client.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in batch],
+                                                                  "Quiet": True})
+            if result.get("Errors"):
+                failed = ", ".join(e.get("Key", "?") for e in result["Errors"][:5])
+                raise RuntimeError(f"could not delete {len(result['Errors'])} objects (e.g. {failed})")
     return summary

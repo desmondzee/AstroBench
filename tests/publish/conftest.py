@@ -183,4 +183,4 @@ def world(tmp_path):
 
     return {"agent_eval": ae, "packed": packed, "targets_toml": targets_toml,
             "out_data": tmp_path / "site" / "data", "out_media": tmp_path / "site" / "public" / "media",
-            "add_model": model}
+            "add_model": model, "write_intermediate": write_intermediate}

@@ -11,6 +11,7 @@ from astrobench.honesty.refstack import geometry_frame
 from astrobench.honesty.stars import Match
 
 VOTE_LONG_EDGE = 2560
+HERO_LONG_EDGE = 2048
 DISPLAY_LONG_EDGE = 1600
 INTERMEDIATE_LONG_EDGE = 1280
 MAX_INTERMEDIATES = 40
@@ -19,6 +20,7 @@ WEBP_MAX_EDGE = 16383  # the WebP format's limit
 VOTE_QUALITY = 90
 ZOOM_QUALITY = 92
 DISPLAY_QUALITY = 88
+HERO_QUALITY = 86  # differs from the display image's, so the hero never shares its bytes
 INTERMEDIATE_QUALITY = 80
 RAW_QUALITY = 85
 
@@ -27,14 +29,21 @@ _BAYER4 = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]
 
 
 def to_8bit(rgb01: np.ndarray) -> np.ndarray:
-    """0-1 float image (H x W or H x W x C) to uint8 with 4x4 ordered dithering. NaN becomes 0."""
-    a = np.nan_to_num(np.asarray(rgb01, dtype=np.float32), nan=0.0)
-    h, w = a.shape[:2]
-    threshold = np.tile((_BAYER4 + 0.5) / 16, (-(-h // 4), -(-w // 4)))[:h, :w]
-    if a.ndim == 3:
-        threshold = threshold[..., None]
-    out = np.floor(np.clip(a, 0.0, 1.0) * 255.0 + threshold)
-    return np.clip(out, 0, 255).astype(np.uint8)
+    """0-1 float image (H x W or H x W x C) to uint8 with 4x4 ordered dithering. NaN becomes 0.
+
+    Works in place on one float32 copy, so the peak is about the input's size plus the uint8 result.
+    """
+    a = np.array(rgb01, dtype=np.float32, copy=True)
+    np.fmax(a, 0.0, out=a)  # fmax/fmin drop NaN in favour of the bound: NaN -> 0, without a temporary
+    np.fmin(a, 1.0, out=a)
+    a *= 255.0
+    w = a.shape[1]
+    for r in range(4):  # rows r, r+4, ... share one threshold pattern
+        row = np.tile((_BAYER4[r] + 0.5) / 16, -(-w // 4))[:w]
+        a[r::4] += row[:, None] if a.ndim == 3 else row
+    np.floor(a, out=a)
+    np.clip(a, 0, 255, out=a)
+    return a.astype(np.uint8)
 
 
 def _fit(size: tuple[int, int], long_edge: int | None) -> tuple[int, int]:

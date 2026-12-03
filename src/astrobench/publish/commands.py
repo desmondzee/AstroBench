@@ -8,16 +8,18 @@ SALT_ENV = "VOTE_ID_SALT"
 
 
 def _build(args) -> int:
-    from astrobench.publish.manifest import build
+    from astrobench.publish.manifest import build, check_salt
 
     salt = os.environ.get(SALT_ENV, "")
-    if not salt.strip():
-        print(f"error: set {SALT_ENV} to the round's secret salt; vote image ids are derived from it",
+    try:
+        check_salt(salt)
+    except ValueError as e:
+        print(f"error: set {SALT_ENV} to the round's secret salt (vote image ids are derived from it): {e}",
               file=sys.stderr)
         return 2
     try:
         build(Path(args.agent_eval), Path(args.packed), Path(args.out_data), Path(args.out_media), salt,
-              targets_toml=Path(args.targets_toml))
+              targets_toml=Path(args.targets_toml), force=args.force)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -36,11 +38,14 @@ def _upload(args) -> int:
         print(f"error: media directory {media} not found; run `astrobench publish build` first", file=sys.stderr)
         return 1
     client = boto3.client("s3", endpoint_url=args.endpoint, region_name=args.region)
-    summary = upload(client, media, args.bucket, args.prefix, dry_run=args.dry_run)
+    summary = upload(client, media, args.bucket, args.prefix, dry_run=args.dry_run, prune=args.prune)
     verb = "would upload" if args.dry_run else "uploaded"
     print(f"{verb} {len(summary.uploaded)} files, {summary.unchanged} unchanged")
+    if summary.deleted:
+        print(f"{'would delete' if args.dry_run else 'deleted'} {len(summary.deleted)} stale objects")
     if summary.remote_only:
-        print(f"{len(summary.remote_only)} objects under the prefix are not in {media} (left in place)")
+        print(f"{len(summary.remote_only)} objects under the prefix are not in {media} (left in place"
+              f"{'' if args.prune else '; --prune deletes stale ones under the managed folders'})")
     return 0
 
 
@@ -54,6 +59,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--targets-toml", default="data/targets.toml")
     p.add_argument("--out-data", default="site/data")
     p.add_argument("--out-media", default="site/public/media")
+    p.add_argument("--force", action="store_true",
+                   help="regenerate every derivative, even those newer than their sources")
     p.set_defaults(func=_build)
 
     p = cmds.add_parser("upload", help="upload new or changed media files to an S3-compatible bucket")
@@ -63,4 +70,6 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--prefix", default="", help="key prefix inside the bucket")
     p.add_argument("--region", default="auto", help="'auto' for R2; the bucket's region for S3")
     p.add_argument("--dry-run", action="store_true", help="list what would be uploaded without uploading")
+    p.add_argument("--prune", action="store_true",
+                   help="delete remote objects under v/ z/ h/ runs/ targets/ that no longer exist locally")
     p.set_defaults(func=_upload)

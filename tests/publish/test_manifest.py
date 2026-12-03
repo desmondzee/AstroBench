@@ -8,7 +8,7 @@ from astrobench.cli import main
 from astrobench.publish.derive import hero_id, vote_id
 from astrobench.publish.manifest import build, reduce_transcript
 
-SALT = "test-salt"
+SALT = "test-salt-" + "0" * 32
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -104,7 +104,11 @@ def test_build_manifest_lists_dnf_and_fail_runs(world):
     with Image.open(world["out_media"] / passed["raw"]) as im:
         assert im.size == (100, 60)
     assert passed["hero"] == f"h/{hero_id('alpha-medium', 'california', SALT)}.webp"
-    assert (world["out_media"] / passed["hero"]).read_bytes() == (world["out_media"] / passed["display"]).read_bytes()
+    # The hero is re-encoded, so it is not byte-identical to (and has a different ETag from) the display file.
+    hero_bytes = (world["out_media"] / passed["hero"]).read_bytes()
+    assert hero_bytes != (world["out_media"] / passed["display"]).read_bytes()
+    with Image.open(world["out_media"] / passed["hero"]) as im:
+        assert im.format == "WEBP" and im.size == (100, 60)
 
 
 def test_intermediates_capped_at_40_evenly_in_build(world):
@@ -162,6 +166,12 @@ def test_build_requires_salt_env(world, monkeypatch, capsys):
     monkeypatch.setenv("VOTE_ID_SALT", "  ")
     assert main(argv) != 0
 
+    monkeypatch.setenv("VOTE_ID_SALT", "x" * 31)  # too short to resist guessing
+    assert main(argv) != 0
+    err = capsys.readouterr().err
+    assert "32" in err and "secrets.token_hex(32)" in err
+    assert not world["out_data"].exists() and not world["out_media"].exists()
+
     monkeypatch.setenv("VOTE_ID_SALT", SALT)
     assert main(argv) == 0
     index = json.loads((world["out_data"] / "vote-index.json").read_text())
@@ -180,8 +190,8 @@ def test_build_prunes_stale_media(world):
 
 
 def test_new_salt_changes_every_public_id(world):
-    first, index1 = _build(world, salt="one")
-    second, index2 = _build(world, salt="two")
+    first, index1 = _build(world, salt="one" * 11)
+    second, index2 = _build(world, salt="two" * 11)
     assert not set(index1) & set(index2)
     heroes = lambda m: {r["hero"] for r in m["runs"] if "hero" in r}  # noqa: E731
     assert not heroes(first) & heroes(second)
@@ -248,3 +258,118 @@ def test_repo_models_toml_labels_every_model():
         "grok-4-7-medium": ("Grok 4.7", "xAI"),
         "swe-2-1-medium": ("SWE-2.1", "Cognition"),
     }
+
+
+def test_build_rejects_short_salt(world):
+    with pytest.raises(ValueError, match="32"):
+        _build(world, salt="short")
+
+
+def test_reduce_transcript_scrubs_secrets_stored_as_dict_values():
+    api_key = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"  # 32 chars
+    windsurf = "abcd" * 9  # 36 chars
+    token = "t0k3n" * 6
+    atif = {"steps": [{
+        "source": "agent", "message": "Setting up.",
+        "tool_calls": [
+            {"function_name": "exec", "arguments": {
+                "api_key": api_key,
+                "env": {"WINDSURF_API_KEY": windsurf, "nested": [{"token": token}]},
+                "owner@example.com": "a dict key holding an email",
+            }},
+            {"function_name": f"exec api_key={api_key}" + "x" * 3000, "arguments": None},
+        ],
+    }, {"source": "agent someone@example.com", "message": "done"}]}
+    steps = reduce_transcript(atif)
+    text = json.dumps(steps)
+    for secret in (api_key, windsurf, token, "owner@example.com", "someone@example.com"):
+        assert secret not in text, secret
+    assert "<redacted-secret>" in text and "<redacted-email>" in text
+    args = steps[0]["tools"][0]["args"]
+    assert set(args) == {"api_key", "env", "<redacted-email>"}
+    assert args["env"]["nested"][0]["token"] == "<redacted-secret>"
+    long_name = steps[0]["tools"][1]["name"]
+    assert len(long_name) <= 2000 and api_key not in long_name
+
+
+def test_reduce_transcript_caps_keys_and_roles():
+    atif = {"steps": [{"source": "r" * 5000, "message": "",
+                       "tool_calls": [{"function_name": "f", "arguments": {"k" * 5000: 1}}]}]}
+    [step] = reduce_transcript(atif)
+    assert len(step["role"]) <= 2000
+    assert all(len(k) <= 2000 for k in step["tools"][0]["args"])
+
+
+def test_build_backstop_scrubs_the_written_transcript(world, monkeypatch):
+    import astrobench.publish.manifest as manifest_mod
+
+    leaky = [{"role": "agent", "text": "", "tools": [{"name": "exec", "args": {"api_key": "Q" * 40}}]}]
+    monkeypatch.setattr(manifest_mod, "reduce_transcript", lambda atif: leaky)
+    _build(world)
+    text = (world["out_media"] / "runs/alpha-medium/transcript.json").read_text()
+    assert "Q" * 40 not in text and "<redacted-secret>" in text
+
+
+def test_missing_exit_status_is_incomplete(world):
+    run = json.loads((world["agent_eval"] / "beta-medium" / "run.json").read_text())
+    del run["exit_status"]
+    (world["agent_eval"] / "beta-medium" / "run.json").write_text(json.dumps(run))
+    manifest, _ = _build(world)
+    assert manifest["models"][1]["exitStatus"] == "incomplete"
+
+
+def test_rebuild_skips_fresh_derivatives(world, monkeypatch):
+    import os
+
+    import astrobench.publish.manifest as manifest_mod
+
+    first, index1 = _build(world)
+    media = world["out_media"]
+    before = {p: p.stat().st_mtime_ns for p in media.rglob("*.webp")}
+
+    def no_decode(*args, **kwargs):
+        raise AssertionError("a fresh derivative was decoded again")
+
+    monkeypatch.setattr(manifest_mod, "load_rgb", no_decode)
+    monkeypatch.setattr(manifest_mod, "prepare_frame", no_decode)
+    second, index2 = _build(world)
+    assert second == first and index2 == index1
+    assert {p: p.stat().st_mtime_ns for p in media.rglob("*.webp")} == before
+    monkeypatch.undo()
+
+    # A newer final.png regenerates that run's derivatives (and only re-reads what it needs).
+    final = world["agent_eval"] / "alpha-medium" / "california" / "final.png"
+    os.utime(final, ns=(final.stat().st_atime_ns, max(before.values()) + 10**9))
+    _build(world)
+    display = media / "runs/alpha-medium/california/final.webp"
+    assert display.stat().st_mtime_ns > before[display]
+    assert (media / "runs/beta-medium/california/final.webp").stat().st_mtime_ns == \
+        before[media / "runs/beta-medium/california/final.webp"]
+
+
+def test_rebuild_redoes_intermediates_when_the_folder_changes(world):
+    _build(world)
+    folder = world["agent_eval"] / "alpha-medium" / "california" / "intermediates"
+    for name in [p.name for p in sorted(folder.iterdir())][:10]:
+        (folder / name).unlink()
+    world["write_intermediate"](folder / "zzz_last.jpg", seed=99)
+    manifest, _ = _build(world)
+    run = _run(manifest, "alpha-medium", "california")
+    assert len(run["intermediates"]) == 36
+    assert not (world["out_media"] / "runs/alpha-medium/california/i/36.webp").exists()
+
+
+def test_sixteen_bit_grey_intermediate_keeps_its_tones(world):
+    import numpy as np
+    import png
+
+    folder = world["agent_eval"] / "beta-medium" / "california" / "intermediates"
+    folder.mkdir(parents=True)
+    ramp = (np.linspace(0, 65535, 64)[None, :].repeat(32, axis=0)).astype(np.uint16)
+    with open(folder / "stack.png", "wb") as f:
+        png.Writer(64, 32, bitdepth=16, greyscale=True).write(f, ramp.tolist())
+    manifest, _ = _build(world)
+    [path] = _run(manifest, "beta-medium", "california")["intermediates"]
+    with Image.open(world["out_media"] / path) as im:
+        grey = np.asarray(im.convert("L"), dtype=float)
+    assert grey[:, :4].mean() < 20 and grey[:, -4:].mean() > 235 and 100 < grey[:, 28:36].mean() < 160

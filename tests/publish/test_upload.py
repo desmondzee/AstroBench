@@ -63,6 +63,40 @@ def test_upload_sends_only_new_or_changed_files(media):
     assert summary.remote_only == ["round1/stale.webp"]
 
 
+def test_upload_prune_deletes_only_stale_managed_objects(media):
+    client = _client()
+    with Stubber(client) as stubber:
+        _listing(stubber, [
+            {"Key": "round1/v/aaa.webp", "ETag": _etag(b"same"), "Size": 4},
+            {"Key": "round1/v/old-vote.webp", "ETag": _etag(b"x"), "Size": 1},
+            {"Key": "round1/runs/m/t/i/39.webp", "ETag": _etag(b"x"), "Size": 1},
+            {"Key": "round1/notes/keep.txt", "ETag": _etag(b"x"), "Size": 1},  # not a managed prefix
+            {"Key": "round1/vote.webp", "ETag": _etag(b"x"), "Size": 1},  # looks like v/ but is not under it
+        ])
+        for _ in range(4):  # the four new or changed local files
+            stubber.add_response("put_object", {"ETag": '"x"'})
+        stubber.add_response("delete_objects", {"Deleted": [{"Key": "round1/runs/m/t/i/39.webp"},
+                                                            {"Key": "round1/v/old-vote.webp"}]},
+                             {"Bucket": "b", "Delete": {"Objects": [{"Key": "round1/runs/m/t/i/39.webp"},
+                                                                    {"Key": "round1/v/old-vote.webp"}],
+                                                        "Quiet": True}})
+        summary = upload(client, media, "b", "round1", prune=True)
+        stubber.assert_no_pending_responses()
+    assert summary.deleted == ["round1/runs/m/t/i/39.webp", "round1/v/old-vote.webp"]
+    assert summary.remote_only == ["round1/notes/keep.txt", "round1/vote.webp"]
+
+
+def test_upload_without_prune_deletes_nothing(media):
+    client = _client()
+    with Stubber(client) as stubber:
+        _listing(stubber, [{"Key": "round1/v/old-vote.webp", "ETag": _etag(b"x"), "Size": 1}])
+        for _ in range(5):
+            stubber.add_response("put_object", {"ETag": '"x"'})
+        summary = upload(client, media, "b", "round1")
+        stubber.assert_no_pending_responses()  # no delete_objects call was queued, and none was made
+    assert summary.deleted == [] and summary.remote_only == ["round1/v/old-vote.webp"]
+
+
 def test_upload_dry_run_sends_nothing(media):
     client = _client()
     with Stubber(client) as stubber:

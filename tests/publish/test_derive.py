@@ -153,3 +153,16 @@ def test_raw_preview_without_match_is_unwarped_at_output_long_edge(tmp_path):
     raw_preview(packed, "ring", None, (900, 300), out)  # portrait output, long edge 900
     with Image.open(out) as im:
         assert im.size == (900, 540)  # the frame's own 5:3 aspect, long edge matching the output's
+
+
+def test_to_8bit_peak_memory_is_about_twice_the_input():
+    import tracemalloc
+
+    img = np.random.default_rng(0).random((600, 800, 3), dtype=np.float32)
+    original = img.copy()
+    tracemalloc.start()
+    to_8bit(img)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert peak < 1.6 * img.nbytes  # one float32 working copy plus the uint8 result
+    assert np.array_equal(img, original)  # the caller's array is untouched
