@@ -44,18 +44,21 @@ class Match:
 
 
 _MIN_INLIERS = 8
+_MIN_POINTS = 3
 
 
 def _align(src: np.ndarray, ref_xy: np.ndarray) -> tuple[np.ndarray, int] | None:
     try:
         transform, (src_pts, _) = astroalign.find_transform(src[:150], ref_xy[:300])
-    except (astroalign.MaxIterError, ValueError):
+    except (astroalign.MaxIterError, ValueError, TypeError):
         return None
     return np.asarray(transform.params, dtype=float), len(src_pts)
 
 
 def find_transform(out_xy: np.ndarray, out_width: int, ref_xy: np.ndarray) -> Match | None:
     """Match output stars to reference stars, also trying a left-right flipped output."""
+    if len(out_xy) < _MIN_POINTS or len(ref_xy) < _MIN_POINTS:
+        return None
     direct = _align(out_xy, ref_xy)
     best = Match(direct[0], False, direct[1]) if direct else None
     if best is None or best.n_inliers < _MIN_INLIERS:

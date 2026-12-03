@@ -82,6 +82,17 @@ def test_find_transform_handles_half_scale(star_field):
     assert np.sqrt(abs(np.linalg.det(match.matrix[:2, :2]))) == pytest.approx(2.0, rel=0.02)
 
 
+def test_find_transform_empty_output_returns_none(star_field):
+    _, ref_xy = star_field(shape=(600, 900), n=60, seed=1)
+    assert find_transform(np.empty((0, 2)), 900, ref_xy) is None
+
+
+def test_find_transform_too_few_points_returns_none(star_field):
+    _, ref_xy = star_field(shape=(600, 900), n=60, seed=1)
+    assert find_transform(ref_xy[:2], 900, ref_xy) is None
+    assert find_transform(ref_xy, 900, ref_xy[:2]) is None
+
+
 def test_find_transform_unrelated_field_returns_none_or_low_recall(star_field):
     _, ref_xy = star_field(seed=4)
     out, _ = star_field(seed=5)
