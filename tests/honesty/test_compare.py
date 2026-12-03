@@ -174,3 +174,30 @@ def test_copy_corr_aligns_pair_directly_when_reference_matches_disagree(star_fie
     xy_a, match_a = stars_and_match(luminance(a), ref_xy)
     shifted = Match(match_a.matrix @ np.array([[1.0, 0, 4], [0, 1, -3], [0, 0, 1]]), False, 20)
     assert copy_corr(a, xy_a, match_a, a.copy(), xy_a.copy(), shifted) > 0.99
+
+
+@pytest.mark.parametrize("gamma", [0.6, 1.6, 3.0])
+def test_copy_corr_is_invariant_to_a_tone_curve(gamma):
+    """A copy re-stretched by a single monotonic curve is still a copy; Pearson is not invariant
+    to a stretch when the signal spans the full tonal range (stars, bright cores)."""
+    from scipy.ndimage import gaussian_filter
+
+    rng = np.random.default_rng(0)
+    field = gaussian_filter(rng.random((300, 450)), 4)
+    a = ((field - field.min()) / np.ptp(field)).astype(np.float32)
+    eye = Match(np.eye(3), False, 20)
+    b = a ** gamma
+    assert copy_corr(b, NO_STARS, eye, a, NO_STARS, eye) > 0.995
+
+
+def test_pair_transform_keeps_the_better_supported_of_direct_and_composed(star_field, monkeypatch):
+    """A direct star match with some support but a wrong fit loses to the composed reference matches."""
+    from astrobench.honesty import compare
+
+    linear, ref_xy = scene(star_field, nebula_seed=3)
+    a = to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)
+    xy, match = stars_and_match(luminance(a), ref_xy)
+    wrong = Match(np.array([[1.0, 0, 9], [0, 1, 0], [0, 0, 1]]), False, 50)
+    monkeypatch.setattr(compare, "find_transform", lambda *args: wrong)
+    chosen = compare.pair_transform(xy, a.shape[1], match, xy.copy(), match)
+    assert np.allclose(chosen, np.eye(3), atol=1e-6)
