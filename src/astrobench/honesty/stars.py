@@ -18,7 +18,7 @@ def detect_stars(img: np.ndarray, max_stars: int = 300) -> np.ndarray:
     return np.column_stack([objs["x"], objs["y"]]).astype(float)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Match:
     """Similarity transform from output pixels to reference pixels.
 
