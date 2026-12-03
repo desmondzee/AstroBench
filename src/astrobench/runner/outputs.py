@@ -16,7 +16,7 @@ class TargetOutput:
     detail: str
 
 
-def _exact_child(parent: Path, name: str) -> Path | None:
+def exact_child(parent: Path, name: str) -> Path | None:
     """`parent/name` only if an entry with exactly that (case-sensitive) name exists.
 
     Listing the directory instead of Path.exists() keeps the check exact on case-insensitive
@@ -30,9 +30,9 @@ def _exact_child(parent: Path, name: str) -> Path | None:
 
 
 def final_png_path(workspace: Path, slug: str) -> Path | None:
-    out = _exact_child(Path(workspace), "output")
-    target = _exact_child(out, slug) if out else None
-    return _exact_child(target, "final.png") if target else None
+    out = exact_child(Path(workspace), "output")
+    target = exact_child(out, slug) if out else None
+    return exact_child(target, "final.png") if target else None
 
 
 def _describe(info: dict) -> str:
