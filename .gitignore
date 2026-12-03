@@ -13,3 +13,5 @@ __pycache__/
 /.claude/
 /.tools/
 /.uv-cache/
+/data/refs/
+/data/private/
