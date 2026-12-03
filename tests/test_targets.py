@@ -76,3 +76,35 @@ def test_repo_targets_toml_has_the_five_targets_with_relative_paths():
         assert not p.startswith("/"), p
         assert ".." not in Path(p).parts, p
     assert set(calib.darks) == {"30s", "60s", "90s", "120s", "180s", "300s"}
+
+
+def _one_light(path: str, slug: str = "eagle", filt: str = "L") -> str:
+    return f'[[target]]\nslug = "{slug}"\nname = "E"\n[target.lights]\n"{filt}" = "{path}"\n'
+
+
+@pytest.mark.parametrize("path", [
+    "Ring Nebula/process/H", "Ring Nebula/Process/H", "Eagle/clean", "Eagle/PixInsight/L", "Calibration/masters",
+    "Eagle/jpeg", "Pleiades/_duplicates/L", "Ring Nebula/subs/pp_H", "Ring Nebula/subs/r_H",
+    "../outside", "a/../../b", "/abs/path", "",
+])
+def test_load_targets_rejects_unsafe_or_processed_source_paths(tmp_path, path):
+    with pytest.raises(ValueError):
+        load_targets(_write(tmp_path, _one_light(path)))
+
+
+def test_load_targets_rejects_processed_calibration_paths(tmp_path):
+    text = _one_light("Eagle/L") + '\n[calibration]\nbias = "Calibration/Bias/masters"\n'
+    with pytest.raises(ValueError, match="masters"):
+        load_targets(_write(tmp_path, text))
+
+
+@pytest.mark.parametrize("slug", ["Eagle", "-eagle", "ea gle", "../x", "a/b", "eagle_1", ""])
+def test_load_targets_rejects_bad_slugs(tmp_path, slug):
+    with pytest.raises(ValueError, match="slug"):
+        load_targets(_write(tmp_path, _one_light("Eagle/L", slug=slug)))
+
+
+@pytest.mark.parametrize("filt", ["../x", "a/b", ".hidden", ""])
+def test_load_targets_rejects_unsafe_group_names(tmp_path, filt):
+    with pytest.raises(ValueError):
+        load_targets(_write(tmp_path, _one_light("Eagle/L", filt=filt)))

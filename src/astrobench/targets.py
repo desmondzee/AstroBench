@@ -2,12 +2,22 @@
 
 All source paths are directories relative to the raw mirror root (a local copy of the Drive folder).
 Any path value may be a string or a list of strings; it is normalised to a list.
+
+Only raw frames may be packed, so paths through processed-data folders (process/, clean/, pixinsight/,
+masters/, jpeg/, _duplicates/) or pp_/r_ (preprocessed/registered) names are rejected, as are paths that
+could escape the mirror or the dataset layout.
 """
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import PurePosixPath, Path
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+GROUP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # filter names / dark labels become dir names
+FORBIDDEN_SEGMENTS = frozenset({"process", "clean", "pixinsight", "masters", "jpeg", "_duplicates"})
+PROCESSED_PREFIXES = ("pp_", "r_")  # PixInsight/DSS preprocessed and registered frames
 
 
 @dataclass(frozen=True)
@@ -25,16 +35,38 @@ class Calibration:
     bias: list[str]  # source dirs
 
 
+def check_source_path(path: str, where: str) -> str:
+    """Raise ValueError unless `path` is a safe relative path to raw frames."""
+    if not path or path.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", path):
+        raise ValueError(f"{where}: source path must be relative and non-empty, got {path!r}")
+    parts = PurePosixPath(path.replace("\\", "/")).parts
+    if ".." in parts:
+        raise ValueError(f"{where}: source path must not contain '..': {path!r}")
+    for part in parts:
+        if part.lower() in FORBIDDEN_SEGMENTS:
+            raise ValueError(f"{where}: {path!r} goes through {part!r}; only raw subs may be packed")
+        if part.startswith(PROCESSED_PREFIXES):
+            raise ValueError(f"{where}: {path!r} has a preprocessed/registered ({part[:3]!r}) name")
+    return path
+
+
 def _as_list(value, where: str) -> list[str]:
     if isinstance(value, str):
-        return [value]
-    if isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return list(value)
-    raise ValueError(f"{where}: expected a string or a list of strings, got {value!r}")
+        values = [value]
+    elif isinstance(value, list) and all(isinstance(v, str) for v in value):
+        values = list(value)
+    else:
+        raise ValueError(f"{where}: expected a string or a list of strings, got {value!r}")
+    return [check_source_path(v, where) for v in values]
 
 
 def _dir_map(table: dict | None, where: str) -> dict[str, list[str]]:
-    return {str(k): _as_list(v, f"{where}.{k}") for k, v in (table or {}).items()}
+    out = {}
+    for k, v in (table or {}).items():
+        if not GROUP_RE.match(str(k)):
+            raise ValueError(f"{where}: invalid group name {k!r} (must match {GROUP_RE.pattern})")
+        out[str(k)] = _as_list(v, f"{where}.{k}")
+    return out
 
 
 def load_targets(path: Path) -> tuple[list[Target], Calibration]:
@@ -43,6 +75,8 @@ def load_targets(path: Path) -> tuple[list[Target], Calibration]:
     seen: set[str] = set()
     for t in raw.get("target", []):
         slug = t["slug"]
+        if not isinstance(slug, str) or not SLUG_RE.match(slug):
+            raise ValueError(f"invalid slug {slug!r}: must match {SLUG_RE.pattern}")
         if slug in seen:
             raise ValueError(f"duplicate slug: {slug}")
         seen.add(slug)

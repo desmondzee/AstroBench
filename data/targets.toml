@@ -1,6 +1,7 @@
 # AstroBench v1 targets (spec §10). Paths are source directories relative to the raw mirror root
 # (`data/raw/`, laid out like the Drive folder). Any path value may be a string or a list of strings.
-# Only raw subs: never point at process/, clean/, pixinsight/, masters/, jpeg/ or _duplicates/.
+# Only raw subs: never point at process/, clean/, pixinsight/, masters/, jpeg/ or _duplicates/, or at
+# pp_/r_ (preprocessed/registered) names; load_targets rejects such paths and the packer refuses pp_/r_ files.
 # Packed with: uv run astrobench data pack --source data/raw --dest data/packed
 
 [[target]]
@@ -31,8 +32,10 @@ B = "Eagle Nebula/subs/2025-06-27/B"
 [[target]]
 slug = "pleiades"
 name = "Pleiades (M45)"
-# "(2)" duplicates with identical bytes are de-duplicated by the packer; add
-# exclude = ["*(2).fits"] only if they turn out to differ in name only.
+# The packer skips any file whose bytes already exist in the same destination folder, whatever
+# its name, so byte-identical "(2)" copies are dropped automatically (the original name is kept).
+# A "(2)" file with different bytes is kept as a separate frame; add exclude = ["*(2).fits"]
+# only if such files should be dropped anyway.
 exclude = []
 [target.lights]
 L = "Pleiades/subs/2026-02-15/L"

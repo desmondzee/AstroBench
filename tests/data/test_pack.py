@@ -119,3 +119,69 @@ def test_pack_missing_source_dir_raises(tmp_path, make_fits):
         assert "nope" in str(e)
     else:
         raise AssertionError("expected FileNotFoundError")
+
+
+def test_pack_dedupes_identical_content_under_different_names(tmp_path, make_fits):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    make_fits(src / "lightsL" / "0000.fits", seed=1)
+    shutil.copy2(src / "lightsL" / "0000.fits", src / "lightsL" / "0000 (2).fits")
+    make_fits(src / "other" / "x.fits", seed=1)  # same bytes again, other dir and name
+    make_fits(src / "lightsL" / "0001.fits", seed=2)
+    _calib_files(src, make_fits)
+    files = pack_dataset(src, dst, [_eagle(lights={"L": ["lightsL", "other"]})], CALIB)
+    # the original name wins over its "(2)" copy
+    assert sorted(p.name for p in (dst / "eagle/lights/L").iterdir()) == ["0000.fits", "0001.fits"]
+    assert len([f for f in files if f.dest.startswith("eagle/lights/L/")]) == 2
+
+
+def test_pack_keeps_identical_content_in_different_destination_dirs(tmp_path, make_fits):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    make_fits(src / "lightsL" / "a.fits", seed=1)
+    make_fits(src / "lightsR" / "a.fits", seed=1)
+    _calib_files(src, make_fits)
+    pack_dataset(src, dst, [_eagle(lights={"L": ["lightsL"], "R": ["lightsR"]})], CALIB)
+    assert (dst / "eagle/lights/L/a.fits").exists() and (dst / "eagle/lights/R/a.fits").exists()
+
+
+def test_pack_skips_dotfiles(tmp_path, make_fits):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    make_fits(src / "lightsL" / "0001.fits", seed=1)
+    (src / "lightsL" / "._0001.fits").write_bytes(b"\x00\x05\x16\x07" * 1024)
+    (src / "lightsL" / ".hidden.fit").write_bytes(b"x" * 10)
+    _calib_files(src, make_fits)
+    pack_dataset(src, dst, [_eagle()], CALIB)
+    assert [p.name for p in (dst / "eagle/lights/L").iterdir()] == ["0001.fits"]
+
+
+def test_pack_rejects_preprocessed_files_unless_excluded(tmp_path, make_fits):
+    import pytest
+
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    make_fits(src / "lightsL" / "0001.fits", seed=1)
+    make_fits(src / "lightsL" / "pp_0001.fits", seed=2)
+    make_fits(src / "lightsL" / "r_pp_0001.fits", seed=3)
+    _calib_files(src, make_fits)
+    with pytest.raises(ValueError, match="pp_0001.fits"):
+        pack_dataset(src, dst, [_eagle()], CALIB)
+    pack_dataset(src, dst, [_eagle(exclude=("pp_*", "r_*"))], CALIB)
+    assert [p.name for p in (dst / "eagle/lights/L").iterdir()] == ["0001.fits"]
+
+
+def test_pack_keeps_uppercase_r_filter_prefix(tmp_path, make_fits):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    make_fits(src / "lightsL" / "R_0001.fits", seed=1)
+    _calib_files(src, make_fits)
+    pack_dataset(src, dst, [_eagle()], CALIB)
+    assert (dst / "eagle/lights/L/R_0001.fits").exists()
+
+
+def test_pack_refuses_unsafe_slugs_even_without_load_targets(tmp_path, make_fits):
+    import pytest
+
+    src, dst = tmp_path / "src", tmp_path / "out" / "dst"
+    make_fits(src / "lightsL" / "a.fits")
+    _calib_files(src, make_fits)
+    bad = Target("../escape", "E", {"L": ["lightsL"]}, {})
+    with pytest.raises(ValueError, match="slug"):
+        pack_dataset(src, dst, [bad], CALIB)
+    assert not (tmp_path / "out" / "escape").exists()
