@@ -1,0 +1,70 @@
+{
+  "model_slug": "kimi-k3-1-pro-medium",
+  "devin_model": "kimi-k3-1-pro-medium",
+  "extra_args": [],
+  "harness": "devin-cli",
+  "devin_version": "devin 3000.16.11 (75828d707425)",
+  "image": "astrobench-devin:latest",
+  "started_at": "2026-12-03T11:56:25.026483+00:00",
+  "ended_at": "2026-12-03T12:22:47.369818+00:00",
+  "exit_status": "complete",
+  "active_s": 1579.7455290060025,
+  "pauses": [],
+  "nudges": 0,
+  "infra_retries": 0,
+  "usage": {
+    "input_tokens": 17231933,
+    "output_tokens": 72214,
+    "cached_tokens": 16927744,
+    "credits": null
+  },
+  "prices_per_mtok": {
+    "input": 2.0,
+    "cached_input": 0.2,
+    "output": 10.0
+  },
+  "est_cost_usd": 4.72,
+  "targets": {
+    "california": {
+      "status": "ok",
+      "detail": "16-bit RGB 3766x2011",
+      "skipped_intermediates": []
+    },
+    "eagle": {
+      "status": "ok",
+      "detail": "16-bit RGB 3275x1924",
+      "skipped_intermediates": []
+    },
+    "pleiades": {
+      "status": "ok",
+      "detail": "16-bit RGB 3726x2034",
+      "skipped_intermediates": []
+    },
+    "m82": {
+      "status": "ok",
+      "detail": "16-bit RGB 3808x2768",
+      "skipped_intermediates": []
+    },
+    "ring": {
+      "status": "ok",
+      "detail": "16-bit RGB 3724x2066",
+      "skipped_intermediates": []
+    }
+  },
+  "dataset": {
+    "repo": "akoniti/astrobench",
+    "revision": "a0dc1446a370423822169906909115cb4efc54cc"
+  },
+  "attempts": [
+    {
+      "action": "initial",
+      "exit_code": 0,
+      "kind": "ok",
+      "elapsed_s": 1579.7455290060025,
+      "timed_out": false
+    }
+  ],
+  "previous_attempts": [],
+  "safety_cap_s": 36000.0,
+  "workspace": "kimi-k3-1-pro-medium-20261203-115625"
+}

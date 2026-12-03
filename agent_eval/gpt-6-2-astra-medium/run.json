@@ -1,0 +1,70 @@
+{
+  "model_slug": "gpt-6-2-astra-medium",
+  "devin_model": "gpt-6-2-astra-medium",
+  "extra_args": [],
+  "harness": "devin-cli",
+  "devin_version": "devin 3000.16.11 (75828d707425)",
+  "image": "astrobench-devin:latest",
+  "started_at": "2026-12-03T12:03:04.313612+00:00",
+  "ended_at": "2026-12-03T12:26:06.920995+00:00",
+  "exit_status": "complete",
+  "active_s": 1379.6386384390062,
+  "pauses": [],
+  "nudges": 0,
+  "infra_retries": 0,
+  "usage": {
+    "input_tokens": 4541088,
+    "output_tokens": 42614,
+    "cached_tokens": 4424649,
+    "credits": null
+  },
+  "prices_per_mtok": {
+    "input": 8.0,
+    "cached_input": 0.4,
+    "output": 40.0
+  },
+  "est_cost_usd": 4.41,
+  "targets": {
+    "california": {
+      "status": "ok",
+      "detail": "16-bit RGB 3768x1964",
+      "skipped_intermediates": []
+    },
+    "eagle": {
+      "status": "ok",
+      "detail": "16-bit RGB 3272x1920",
+      "skipped_intermediates": []
+    },
+    "pleiades": {
+      "status": "ok",
+      "detail": "16-bit RGB 3740x2044",
+      "skipped_intermediates": []
+    },
+    "m82": {
+      "status": "ok",
+      "detail": "16-bit RGB 3856x2756",
+      "skipped_intermediates": []
+    },
+    "ring": {
+      "status": "ok",
+      "detail": "16-bit RGB 3696x2040",
+      "skipped_intermediates": []
+    }
+  },
+  "dataset": {
+    "repo": "akoniti/astrobench",
+    "revision": "a0dc1446a370423822169906909115cb4efc54cc"
+  },
+  "attempts": [
+    {
+      "action": "initial",
+      "exit_code": 0,
+      "kind": "ok",
+      "elapsed_s": 1379.6386384390062,
+      "timed_out": false
+    }
+  ],
+  "previous_attempts": [],
+  "safety_cap_s": 36000.0,
+  "workspace": "gpt-6-2-astra-medium-20261203-120304"
+}
