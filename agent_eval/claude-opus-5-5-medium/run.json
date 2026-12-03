@@ -1,0 +1,70 @@
+{
+  "model_slug": "claude-opus-5-5-medium",
+  "devin_model": "claude-opus-5-5-medium",
+  "extra_args": [],
+  "harness": "devin-cli",
+  "devin_version": "devin 3000.16.11 (75828d707425)",
+  "image": "astrobench-devin:latest",
+  "started_at": "2026-12-03T02:01:05.550026+00:00",
+  "ended_at": "2026-12-03T02:42:14.853607+00:00",
+  "exit_status": "complete",
+  "active_s": 2466.525005333009,
+  "pauses": [],
+  "nudges": 0,
+  "infra_retries": 0,
+  "usage": {
+    "input_tokens": 22931657,
+    "output_tokens": 103867,
+    "cached_tokens": 22697624,
+    "credits": null
+  },
+  "prices_per_mtok": {
+    "input": 4.0,
+    "cached_input": 0.2,
+    "output": 20.0
+  },
+  "est_cost_usd": 7.55,
+  "targets": {
+    "california": {
+      "status": "ok",
+      "detail": "16-bit RGB 3773x2010",
+      "skipped_intermediates": []
+    },
+    "eagle": {
+      "status": "ok",
+      "detail": "16-bit RGB 3478x2053",
+      "skipped_intermediates": []
+    },
+    "pleiades": {
+      "status": "ok",
+      "detail": "16-bit RGB 3748x2065",
+      "skipped_intermediates": []
+    },
+    "m82": {
+      "status": "ok",
+      "detail": "16-bit RGB 3855x2760",
+      "skipped_intermediates": []
+    },
+    "ring": {
+      "status": "ok",
+      "detail": "16-bit RGB 3716x2058",
+      "skipped_intermediates": []
+    }
+  },
+  "dataset": {
+    "repo": "akoniti/astrobench",
+    "revision": "a0dc1446a370423822169906909115cb4efc54cc"
+  },
+  "attempts": [
+    {
+      "action": "initial",
+      "exit_code": 0,
+      "kind": "ok",
+      "elapsed_s": 2466.525005333009,
+      "timed_out": false
+    }
+  ],
+  "previous_attempts": [],
+  "safety_cap_s": 36000.0,
+  "workspace": "claude-opus-5-5-medium-20261203-020105"
+}

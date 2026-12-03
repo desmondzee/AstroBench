@@ -1,0 +1,42 @@
+=== attempt 1: initial | exit 0 | ok | 2466.5s ===
+$ devin --model claude-opus-5-5-medium --permission-mode dangerous --respect-workspace-trust false --process-model in-process --export /workspace/.astrobench/transcript.json --prompt-file instruction.md -p
+--- stdout ---
+I'll start by exploring the workspace and data instructions.
+
+Download still in progress (ring missing). Let me write a header survey script meanwhile.
+
+I've finished all five targets. Each has a 16-bit RGB `final.png` at the stacked resolution (28–52 MB, regular files), a `notes.md` and 11–23 preview images in `intermediates/`. Each was checked by eye at full size and at 100% crops.
+
+Every target used the same pipeline:
+- **Calibrate:** subtract the master dark (or bias), divide by the flat where one exists, and remove leftover hot pixels.
+- **Register and stack:** align all frames to one reference using star matching, and reject bad frames automatically. Each frame is then scaled and gradient-matched to the best frame in its filter, and the stack is a weighted mean with outlier rejection.
+- **Finish:** crop only the stacking edges, remove the background and set the colour balance from star photometry. The rest is noise reduction, stretching, contrast and colour work.
+
+| Target | Data used | Result |
+|---|---|---|
+| California | 20 H, 10 O, 10 S × 180 s. 180 s dark; H/O flats (H flat used for S). | Deep Hα red, with orange where sulphur (S) is relatively strong. Oxygen (O) is at noise level, so I left it out of the nebula colour. |
+| Eagle | L/R/G/B × 120 s. 120 s dark, no flats. | Magenta-red nebula with detailed Pillars, natural star colours. |
+| Pleiades | 5 s subs, bias only (no 5 s dark); cloudy frames rejected; two 30 s L frames excluded. | Blue reflection nebula around Merope and the bright stars, without bloated stars. |
+| M82 | 25 one-shot-colour frames, no calibration frames at all. | Dust lanes in the core, red outer disk and a blue central starburst, both as the data shows. |
+| Ring | 30 H + 30 O × 120 s, 120 s dark. | Red outer shell around a teal interior, with no dark halo around the ring. |
+
+Data quirks that affected the results:
+- **California pointing:** five H frames were pointed elsewhere or saturated, so I dropped them.
+- **M82 header:** it says "M81", but the frames clearly show M82.
+- **M82 artefacts:** with no calibration frames, I built a hot-pixel map from the unaligned frames. A faint sensor streak in 15 of the frames survived stacking and was removed with a targeted correction. Banding, vignetting and amp glow near the left edge were also handled separately.
+- **Ring size:** the nebula is only about 80 px across in a 3716×2058 frame. Since I could only crop stacking edges, it stays small in the final image.
+
+Remaining weaknesses:
+- **M82:** detail is soft at 100% because the stars are about 7 px wide, and the background is slightly mottled when viewed full size.
+- **Pleiades:** stars have faint pink/orange rims at 100%.
+- **California:** colour is fairly uniform red because the O and S data are weak.
+
+I'm reasonably happy with all five. Eagle and Ring are the strongest, and M82 is the one I'd rate lowest.
+
+The processing scripts (`lib.py`, `post.py` and one per target) and the working files are in `/workspace`.
+
+--- stderr ---
+
+ ✓ You're all set. Run [1mdevin[0m to get started.
+Conversation exported: ./.astrobench/transcript.json
+

@@ -1,0 +1,8 @@
+# California Nebula (NGC 1499)
+
+- Integrated 23/25 H-alpha, 10/10 [O III], and 10/10 [S II] lights, all 180 s: 69, 30, and 30 minutes respectively. Two H-alpha frames could not be registered reliably enough to use.
+- The ATR585M lights match the gain-300, offset-20, 0 °C, 1×1 high-dynamic-range calibration library. I subtracted the 20-frame 180 s median dark (which already contains the bias pedestal) and corrected persistent isolated bad pixels. For H and O, I divided by normalized median flats built after subtracting the 50-frame master bias. I used 20 H flats and all 6 O flats; the remaining H flat was very dim. No S flat was supplied, so I did not substitute a different filter's flat.
+- I registered frames on stellar centroids, measured relative transparency with stellar apertures, and combined using a weighted clipped mean. I cropped to the common well-supported part of the registered stacks, leaving 3731 × 1947 native pixels.
+- The oxygen stack showed a smooth sky gradient but little convincing extended signal. I removed the gradient and kept the oxygen contribution restrained. Hydrogen supplies most of the structure and deep rose-red color, with measured sulfur-to-hydrogen variation warming the brighter filaments toward copper. I used quiet sky patches outside the main nebula for the H and S background estimates. Multiscale noise reduction and contrast work were applied mainly to the diffuse signal; I stretched the stellar cores separately to keep them from dominating the filaments.
+
+Raw data by [Liu Hao](https://starlightnights.netlify.app), distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
