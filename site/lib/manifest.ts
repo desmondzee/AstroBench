@@ -74,12 +74,14 @@ function dataDir(): string {
 }
 
 function readDataFile<T>(name: string): T {
-  const file = path.join(dataDir(), name);
+  // The data dir is chosen at runtime, so opt out of Turbopack's file tracing here (it would otherwise
+  // trace the whole project); next.config.ts ships data/ with every server route instead.
+  const file = path.join(/*turbopackIgnore: true*/ dataDir(), name);
   if (cache.has(file)) return cache.get(file) as T;
 
   let text: string;
   try {
-    text = readFileSync(file, "utf8");
+    text = readFileSync(/*turbopackIgnore: true*/ file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       throw new Error(
