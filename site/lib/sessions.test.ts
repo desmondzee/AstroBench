@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrate, pgliteDb, type Db } from "./db";
 import type { VoteIndex } from "./manifest";
 import { pairKey } from "./sampling";
-import { createSession, hashIp, markShown, recordVote, reveal } from "./sessions";
+import { createSession, hashIp, markShown, recordVote, reveal, type Pool } from "./sessions";
 
 // Route handlers use the production `getDb()`; point it at the in-memory test database.
 const state = vi.hoisted(() => ({ db: undefined as Db | undefined }));
@@ -40,16 +40,32 @@ const T0 = new Date("2026-12-03T12:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
 const fixedRng = () => 0.25;
 
+// A fresh database per test keeps vote counts, rate limits and pair counts independent of test order.
 let db: Db;
-beforeAll(async () => {
+beforeEach(async () => {
   db = await pgliteDb();
   await migrate(db);
   state.db = db;
 });
-afterAll(async () => {
+afterEach(async () => {
   state.db = undefined;
   await db.close();
 });
+
+async function newSession(pool: Pool, ipHash: string, rng: () => number = fixedRng) {
+  const session = await createSession(db, INDEX, pool, ipHash, rng);
+  if (session === "rate_limited") throw new Error("unexpected rate limit");
+  return session;
+}
+
+/** Insert `count` sessions for `ipHash`, created `ageS + i` seconds before the database's now(). */
+const insertSessions = (ipHash: string, count: number, ageS: number) =>
+  db.query(
+    `insert into sessions (id, pool, ip_hash, matchups, created_at)
+     select gen_random_uuid(), 'public', $1, '[]'::jsonb, now() - make_interval(secs => $2::int + g)
+     from generate_series(0, $3::int - 1) as g`,
+    [ipHash, ageS, count],
+  );
 
 const jsonRequest = (url: string, body: unknown, ip = "203.0.113.7") =>
   new Request(url, {
@@ -112,7 +128,7 @@ describe("session api", () => {
   });
 
   it("createSession stores matchups and returns them without model names", async () => {
-    const session = await createSession(db, INDEX, "public", "h-create", fixedRng);
+    const session = await newSession("public", "h-create");
     expect(session.matchups).toHaveLength(8);
     const rows = await db.query<{ matchups: { target: string; leftId: string; rightId: string }[] }>(
       "select matchups from sessions where id = $1",
@@ -160,21 +176,69 @@ describe("session api", () => {
     for (const seed of [0.1, 0.5, 0.9]) {
       let x = seed;
       const rng = () => (x = (x * 9301 + 0.49297) % 1);
-      const next = await createSession(db, INDEX, "public", "h-steer", rng);
+      const next = await newSession("public", "h-steer", rng);
       const keys = next.matchups.map(keyOf);
       expect(keys).toHaveLength(8);
-      // Unrated pairs (capped at two per target: m31 x1, m45 x2, ngc7000 x2) come first.
-      expect(keys.slice(0, 5).every((k) => !ratedKeys.has(k))).toBe(true);
-      expect(keys.slice(5).every((k) => ratedKeys.has(k))).toBe(true);
+      // All unrated pairs that fit the per-target cap are taken (m31 x1, m45 x2, ngc7000 x2).
+      expect(keys.filter((k) => !ratedKeys.has(k))).toHaveLength(5);
       expect(keys).toContain(pairKey("m31", "model-a", "model-b"));
     }
-    await db.query("delete from votes where session_id = $1", [other]);
+  });
+  it("createSession shuffles the sampled matchups", async () => {
+    // Distinct pair counts per target make the sampler's priority order fixed:
+    // m31, m31, m42, m42, m45, m45, ngc7000, ngc7000.
+    const other = "88888888-8888-4888-8888-888888888888";
+    let i = 0;
+    for (const [target, votes] of [["m42", 1], ["m45", 2], ["ngc7000", 3]] as const) {
+      for (const [l, r] of [["model-a", "model-b"], ["model-a", "model-c"], ["model-b", "model-c"]]) {
+        for (let v = 0; v < votes; v++) {
+          await db.query(
+            `insert into votes (session_id, idx, target, model_left, model_right, choice, pool, fast, ip_hash)
+             values ($1, $2, $3, $4, $5, 'left', 'public', false, 'h')`,
+            [other, i++, target, l, r],
+          );
+        }
+      }
+    }
+    let x = 0.123;
+    const rng = () => (x = (x * 9301 + 0.49297) % 1);
+    const orders = new Set<string>();
+    let m31Adjacent = 0;
+    for (let n = 0; n < 40; n++) {
+      const targets = (await newSession("public", `h-shuffle-${n}`, rng)).matchups.map((m) => m.target);
+      expect([...targets].sort()).toEqual(["m31", "m31", "m42", "m42", "m45", "m45", "ngc7000", "ngc7000"]);
+      orders.add(targets.join(","));
+      if (Math.abs(targets.indexOf("m31") - targets.lastIndexOf("m31")) === 1) m31Adjacent++;
+    }
+    expect(orders.size).toBeGreaterThan(20);
+    expect(m31Adjacent).toBeLessThan(25);
+  });
+
+  it("61st session in an hour from same ip_hash is rate_limited", async () => {
+    await insertSessions("h-many", 60, 1); // 60 sessions in the last minute or so
+    expect(await createSession(db, INDEX, "public", "h-many", fixedRng)).toBe("rate_limited");
+    // Another ip_hash is unaffected.
+    expect(await createSession(db, INDEX, "public", "h-few", fixedRng)).not.toBe("rate_limited");
+
+    // Sessions older than an hour don't count.
+    await insertSessions("h-old", 60, 3601);
+    await insertSessions("h-old", 59, 1);
+    expect(await createSession(db, INDEX, "public", "h-old", fixedRng)).not.toBe("rate_limited");
+    expect(await createSession(db, INDEX, "public", "h-old", fixedRng)).toBe("rate_limited");
+  });
+
+  it("the session route answers 429 past the hourly session cap", async () => {
+    const ip = "192.0.2.80";
+    await insertSessions(hashIp(ip, "test-salt"), 60, 1);
+    const res = await postSession(jsonRequest("http://test/api/session", { pool: "astro" }, ip));
+    expect(res.status).toBe(429);
+    expect((await postSession(jsonRequest("http://test/api/session", { pool: "astro" }, "192.0.2.81"))).status).toBe(200);
   });
 });
 
 describe("votes", () => {
   it("records a vote with the session pool and the voter's ip hash", async () => {
-    const s = await createSession(db, INDEX, "astro", "h-session", fixedRng);
+    const s = await newSession("astro", "h-session");
     expect(await recordVote(db, INDEX, { sessionId: s.id, idx: 0, choice: "right" }, "h-voter", T0)).toBe("ok");
     expect(await voteRow(s.id, 0)).toMatchObject({ choice: "right", pool: "astro", ip_hash: "h-voter" });
     const stored = await db.query<{ target: string; model_left: string; model_right: string }>(
@@ -189,7 +253,7 @@ describe("votes", () => {
   });
 
   it("second vote on same idx is 409", async () => {
-    const s = await createSession(db, INDEX, "public", "h-dup", fixedRng);
+    const s = await newSession("public", "h-dup");
     expect(await recordVote(db, INDEX, { sessionId: s.id, idx: 3, choice: "left" }, "h-dup", T0)).toBe("ok");
     expect(await recordVote(db, INDEX, { sessionId: s.id, idx: 3, choice: "right" }, "h-dup", at(5000))).toBe(
       "duplicate",
@@ -206,7 +270,7 @@ describe("votes", () => {
   });
 
   it("rejects malformed votes with 400", async () => {
-    const s = await createSession(db, INDEX, "public", "h-bad", fixedRng);
+    const s = await newSession("public", "h-bad");
     const cases = [
       { sessionId: s.id, idx: 8, choice: "left" }, // past the last matchup
       { sessionId: s.id, idx: -1, choice: "left" },
@@ -227,7 +291,7 @@ describe("votes", () => {
   });
 
   it("vote under 1500ms after shown is fast", async () => {
-    const s = await createSession(db, INDEX, "public", "h-fast", fixedRng);
+    const s = await newSession("public", "h-fast");
     expect(await markShown(db, s.id, 0, T0)).toBe("ok");
     expect(await recordVote(db, INDEX, { sessionId: s.id, idx: 0, choice: "left" }, "h-fast", at(1499))).toBe("ok");
     expect((await voteRow(s.id, 0)).fast).toBe(true);
@@ -249,7 +313,7 @@ describe("votes", () => {
   });
 
   it("without a shown event, fast falls back to the previous vote, then session creation", async () => {
-    const s = await createSession(db, INDEX, "public", "h-fallback", fixedRng);
+    const s = await newSession("public", "h-fallback");
     await db.query("update sessions set created_at = $2::timestamptz where id = $1", [s.id, T0.toISOString()]);
     // First vote: measured from created_at.
     await recordVote(db, INDEX, { sessionId: s.id, idx: 0, choice: "left" }, "h-fallback", at(1000));
@@ -262,7 +326,7 @@ describe("votes", () => {
   });
 
   it("markShown rejects unknown sessions and out-of-range idx", async () => {
-    const s = await createSession(db, INDEX, "public", "h-shown", fixedRng);
+    const s = await newSession("public", "h-shown");
     expect(await markShown(db, s.id, 8, T0)).toBe("bad_request");
     expect(await markShown(db, s.id, -1, T0)).toBe("bad_request");
     expect(await markShown(db, "44444444-4444-4444-8444-444444444444", 0, T0)).toBe("bad_request");
@@ -280,7 +344,7 @@ describe("votes", () => {
        from generate_series(0, 349) as g`,
       [filler, ip, T0.toISOString()],
     );
-    const s = await createSession(db, INDEX, "public", ip, fixedRng);
+    const s = await newSession("public", ip);
     expect(await recordVote(db, INDEX, { sessionId: s.id, idx: 0, choice: "left" }, ip, T0)).toBe("rate_limited");
     expect(await voteRow(s.id, 0)).toBeUndefined();
     // Another ip_hash is unaffected.
@@ -303,11 +367,44 @@ describe("votes", () => {
     const res = await postVote(jsonRequest("http://test/api/vote", { sessionId: id, idx: 0, choice: "left" }, ip));
     expect(res.status).toBe(429);
   });
+  it("rejects huge idx values with 400 instead of a database error", async () => {
+    const s = await newSession("public", "h-idx");
+    for (const idx of [64, 2 ** 31, 1e15, Number.MAX_SAFE_INTEGER]) {
+      expect(await recordVote(db, INDEX, { sessionId: s.id, idx, choice: "left" }, "h-idx", T0)).toBe("bad_request");
+      expect(await markShown(db, s.id, idx, T0)).toBe("bad_request");
+      for (const body of [
+        { sessionId: s.id, idx, choice: "left" },
+        { sessionId: s.id, idx, event: "shown" },
+      ]) {
+        expect((await postVote(jsonRequest("http://test/api/vote", body))).status).toBe(400);
+      }
+    }
+  });
+
+  it("marking every matchup shown up front doesn't defeat the fast-vote rule", async () => {
+    const s = await newSession("public", "h-preshown");
+    for (let idx = 0; idx < s.matchups.length; idx++) await markShown(db, s.id, idx, T0);
+    // Slow first vote; then each next vote is timed from the previous vote, not from the stale shown time.
+    await recordVote(db, INDEX, { sessionId: s.id, idx: 0, choice: "left" }, "h-preshown", at(5000));
+    await recordVote(db, INDEX, { sessionId: s.id, idx: 1, choice: "left" }, "h-preshown", at(5300));
+    await recordVote(db, INDEX, { sessionId: s.id, idx: 2, choice: "left" }, "h-preshown", at(5600));
+    await recordVote(db, INDEX, { sessionId: s.id, idx: 3, choice: "left" }, "h-preshown", at(7200));
+    expect((await voteRow(s.id, 0)).fast).toBe(false);
+    expect((await voteRow(s.id, 1)).fast).toBe(true);
+    expect((await voteRow(s.id, 2)).fast).toBe(true);
+    expect((await voteRow(s.id, 3)).fast).toBe(false);
+
+    // A shown time later than the previous vote still wins.
+    await markShown(db, s.id, 4, T0); // already set: unchanged
+    await db.query("update sessions set shown_at[6] = $2::timestamptz where id = $1", [s.id, at(20_000).toISOString()]);
+    await recordVote(db, INDEX, { sessionId: s.id, idx: 5, choice: "left" }, "h-preshown", at(21_000));
+    expect((await voteRow(s.id, 5)).fast).toBe(true);
+  });
 });
 
 describe("reveal", () => {
   it("reveal is incomplete until all voted", async () => {
-    const s = await createSession(db, INDEX, "public", "h-reveal", fixedRng);
+    const s = await newSession("public", "h-reveal");
     expect(await reveal(db, s.id)).toBe("incomplete");
     for (let idx = 0; idx < 7; idx++) {
       await recordVote(db, INDEX, { sessionId: s.id, idx, choice: idx === 3 ? "skip" : "left" }, "h-reveal", at(idx * 5000));
@@ -331,7 +428,7 @@ describe("reveal", () => {
   });
 
   it("reveal names models and favourite", async () => {
-    const s = await createSession(db, INDEX, "public", "h-fav", fixedRng);
+    const s = await newSession("public", "h-fav");
     const choices = ["left", "right", "left", "skip", "left", "right", "left", "left"] as const;
     for (const [idx, choice] of choices.entries()) {
       await recordVote(db, INDEX, { sessionId: s.id, idx, choice }, "h-fav", at(idx * 5000));
@@ -368,7 +465,7 @@ describe("reveal", () => {
   });
 
   it("favourite is null when every matchup was skipped", async () => {
-    const s = await createSession(db, INDEX, "public", "h-skip", fixedRng);
+    const s = await newSession("public", "h-skip");
     for (let idx = 0; idx < s.matchups.length; idx++) {
       await recordVote(db, INDEX, { sessionId: s.id, idx, choice: "skip" }, "h-skip", at(idx * 5000));
     }

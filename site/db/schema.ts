@@ -26,6 +26,7 @@ create table if not exists votes (
 );
 
 create index if not exists votes_ip_hash_voted_at on votes (ip_hash, voted_at);
+create index if not exists sessions_ip_created on sessions (ip_hash, created_at);
 
 create table if not exists ratings (
   computed_at timestamptz not null default now(),

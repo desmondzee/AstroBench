@@ -14,6 +14,10 @@ export type Choice = (typeof CHOICES)[number];
 export const FAST_VOTE_MS = 1500;
 /** Votes allowed per ip_hash in any rolling hour. */
 export const VOTES_PER_HOUR = 300;
+/** Sessions an ip_hash may start in any rolling hour. */
+export const SESSIONS_PER_HOUR = 60;
+/** Matchup indexes are small; anything at or above this is rejected before touching the database. */
+export const MAX_IDX = 64;
 
 /** What the browser gets: opaque image ids and sizes only, never model names. */
 export interface SessionPayload {
@@ -51,8 +55,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isPool = (value: unknown): value is Pool => POOLS.includes(value as Pool);
 export const isChoice = (value: unknown): value is Choice => CHOICES.includes(value as Choice);
-const isSessionId = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
-const isIdx = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+export const isSessionId = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+export const isIdx = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= 0 && (value as number) < MAX_IDX;
 
 /** `sha256(ip + salt)` as hex. Raw IPs are never stored. */
 export function hashIp(ip: string, salt: string): string {
@@ -82,14 +87,34 @@ async function ratedPairCounts(db: Db): Promise<Map<string, number>> {
   return counts;
 }
 
+/** Fisher-Yates shuffle in place. */
+function shuffle<T>(items: T[], rng: () => number): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+/**
+ * Start a session for `ipHash`, or "rate_limited" once it has started SESSIONS_PER_HOUR in the
+ * last hour. Matchups are shuffled after sampling so a target's two matchups aren't adjacent by
+ * construction.
+ */
 export async function createSession(
   db: Db,
   index: VoteIndex,
   pool: Pool,
   ipHash: string,
   rng: () => number,
-): Promise<SessionPayload> {
-  const matchups = sampleSession(index, await ratedPairCounts(db), rng);
+): Promise<SessionPayload | "rate_limited"> {
+  const recent = await db.query<{ n: number }>(
+    "select count(*)::int as n from sessions where ip_hash = $1 and created_at > now() - interval '1 hour'",
+    [ipHash],
+  );
+  if (recent[0].n >= SESSIONS_PER_HOUR) return "rate_limited";
+
+  const matchups = shuffle(sampleSession(index, await ratedPairCounts(db), rng), rng);
   const id = randomUUID();
   await db.query(
     `insert into sessions (id, pool, ip_hash, matchups, shown_at)
@@ -152,8 +177,13 @@ export async function recordVote(
   );
   if (recent[0].n >= VOTES_PER_HOUR) return "rate_limited";
 
-  const shownAt = session.shown ?? existing[0]?.last ?? session.created_at;
-  const fast = now.getTime() - new Date(shownAt).getTime() < FAST_VOTE_MS;
+  // Measure from whichever is later: this matchup being shown or the session's previous vote, so
+  // marking every matchup shown up front can't defeat the rule. Fall back to session creation.
+  const times = [session.shown, existing[0]?.last]
+    .filter((t): t is Date => t != null)
+    .map((t) => new Date(t).getTime());
+  const reference = times.length ? Math.max(...times) : new Date(session.created_at).getTime();
+  const fast = now.getTime() - reference < FAST_VOTE_MS;
 
   const inserted = await db.query(
     `insert into votes (session_id, idx, target, model_left, model_right, choice, pool, fast, ip_hash, voted_at)
