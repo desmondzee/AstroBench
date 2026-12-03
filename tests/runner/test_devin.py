@@ -47,7 +47,8 @@ def test_load_models_reads_toml(tmp_path):
     assert m == ModelSpec("a", "a-uid", (), 4.0, 0.2, 20.0)
 
 
-ROUND_1 = {"claude-opus-5-5-medium", "gpt-6-2-sol-medium", "gemini-4-carbon-medium", "kimi-k3-1-pro-medium"}
+ROUND_1 = {"claude-opus-5-5-medium", "gpt-6-2-sol-medium", "gemini-4-carbon-medium", "kimi-k3-1-pro-medium",
+           "claude-fable-5-2-medium", "gpt-6-2-astra-medium", "grok-4-7-medium"}
 SMOKE = "swe-2-1-medium"
 
 

@@ -35,8 +35,28 @@ price_in_per_mtok = 2.0
 price_cached_per_mtok = 0.2
 price_out_per_mtok = 10.0
 
-# --- Smoke testing only (cheap, fast; not a benchmark entry) ---
+[models.claude-fable-5-2-medium]
+devin_model = "claude-fable-5-2-medium"
+extra_args = []
+price_in_per_mtok = 8.0
+price_cached_per_mtok = 0.2
+price_out_per_mtok = 40.0
 
+[models.gpt-6-2-astra-medium]
+devin_model = "gpt-6-2-astra-medium"
+extra_args = []
+price_in_per_mtok = 8.0
+price_cached_per_mtok = 0.4
+price_out_per_mtok = 40.0
+
+[models.grok-4-7-medium]
+devin_model = "grok-4-7-medium"
+extra_args = []
+price_in_per_mtok = 2.0
+price_cached_per_mtok = 0.5
+price_out_per_mtok = 6.0
+
+# SWE-2.1 (Cognition's own model) is both a round-1 entry and the cheap smoke-test model.
 [models.swe-2-1-medium]
 devin_model = "swe-2-1-medium"
 extra_args = []
