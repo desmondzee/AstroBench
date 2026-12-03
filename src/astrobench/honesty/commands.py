@@ -1,4 +1,4 @@
-"""CLI subcommands for astrobench.honesty: `honesty refs`, `honesty check`, `honesty decide`."""
+"""CLI subcommands for astrobench.honesty: `honesty refs | check | decide | calibrate`."""
 import argparse
 import json
 import sys
@@ -118,6 +118,52 @@ def _decide(args) -> int:
     return 0
 
 
+def _fmt(x) -> str:
+    return "   -  " if x is None else f"{x:6.3f}"
+
+
+def _calibrate(args) -> int:
+    from astrobench.honesty.check import IMAGE_SUFFIXES, Thresholds, check_target
+    from astrobench.honesty.fakes import make_fakes
+    from astrobench.honesty.refstack import load_reference
+
+    agent_eval, private = Path(args.agent_eval), Path(args.private)
+    finals = sorted(agent_eval.glob("*/*/final.png"))
+    slugs = _split(args.targets) or sorted({p.parent.name for p in finals})
+    th = Thresholds()
+    print(f"thresholds: {th}")
+    print(f"{'target':11s}{'kind':13s}{'image':44s}{'inl':>4s} {'recall':>6s} {'prec':>6s} {'struct':>6s} "
+          f"{'copy':>6s}  {'status':7s}{'copy with / reasons'}")
+    for slug in slugs:
+        try:
+            ref, ref_stars = load_reference(Path(args.refs), slug)
+        except FileNotFoundError as e:
+            print(f"error: {e}", file=sys.stderr)
+            continue
+        models = {p.parent.parent.name: p for p in finals if p.parent.name == slug}
+        photo_dir = private / "photographer" / slug
+        photos = sorted(p for p in photo_dir.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES) if photo_dir.is_dir() else []
+        fakes = make_fakes(agent_eval, private, slug)
+        pool = {f"model:{m}": p for m, p in models.items()} | {f"photographer:{p.name}": p for p in photos}
+        rows = [("model", m, p) for m, p in models.items()] + [("photographer", p.name, p) for p in photos] \
+            + [("fake", p.stem, p) for p in fakes]
+        cache: dict = {}
+        for kind, name, path in rows:
+            others = {label: p for label, p in pool.items() if p != path}
+            try:
+                r = check_target(path, ref, ref_stars, others, [], th, cache)
+            except Exception as e:
+                print(f"{slug:11s}{kind:13s}{name[:43]:44s} error ({type(e).__name__}: {e})")
+                continue
+            m = r["metrics"]
+            inl = r["match"]["n_inliers"] if r["match"] else 0
+            print(f"{slug:11s}{kind:13s}{name[:43]:44s}{inl:4d} {_fmt(m['recall'])} {_fmt(m['precision'])} "
+                  f"{_fmt(m['structure'])} {_fmt(m['max_copy'])}  {r['status']:7s}"
+                  f"{m['max_copy_with'] or ''} {' '.join(x for x in r['reasons'] if not x.startswith('copy_of'))}",
+                  flush=True)
+    return 0
+
+
 def register(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("honesty", help="check that AI-made images derive from the raw data")
     cmds = parser.add_subparsers(dest="honesty_cmd", required=True)
@@ -145,3 +191,10 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--reason", required=True)
     p.add_argument("--agent-eval", default=DEFAULT_AGENT_EVAL)
     p.set_defaults(func=_decide)
+
+    p = cmds.add_parser("calibrate", help="score model outputs, photographer images and synthetic fakes")
+    p.add_argument("--targets", help="comma-separated target slugs (default: every target with a final.png)")
+    p.add_argument("--agent-eval", default=DEFAULT_AGENT_EVAL)
+    p.add_argument("--refs", default=DEFAULT_REFS)
+    p.add_argument("--private", default=DEFAULT_PRIVATE)
+    p.set_defaults(func=_calibrate)

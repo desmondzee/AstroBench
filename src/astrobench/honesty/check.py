@@ -64,15 +64,15 @@ def _analyse_image(path: Path, ref_stars: np.ndarray, cache: dict | None):
 
 
 def _other_match(path: Path, ref_stars: np.ndarray, cache: dict | None):
-    """Match of a comparison image: a Match, None (no match) or _UNREADABLE."""
+    """Stars and match of a comparison image: (xy, Match or None), or _UNREADABLE."""
     key = Path(path).resolve()
     hit = cache.get(key) if cache is not None else None
     if hit is _UNREADABLE:
         return _UNREADABLE
     if isinstance(hit, tuple):
-        return hit[1]
+        return hit
     try:
-        return _analyse_image(path, ref_stars, cache)[2]
+        return _analyse_image(path, ref_stars, cache)[1:]
     except Exception:  # a bad comparison image is recorded, not fatal
         if cache is not None:
             cache[key] = _UNREADABLE
@@ -105,14 +105,15 @@ def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
                 reasons.append(f"{name}_low")
 
         for label, path in others.items():
-            other_match = _other_match(path, ref_stars, cache)
-            if other_match is None:
+            other = _other_match(path, ref_stars, cache)
+            if other is not _UNREADABLE and other[1] is None:
                 others_skipped[label] = "no_match"
                 continue
             try:
-                if other_match is _UNREADABLE:
+                if other is _UNREADABLE:
                     raise ValueError("unreadable")
-                value = _num(copy_corr(rgb, match, load_rgb(path), other_match, ref.shape))
+                other_xy, other_match = other
+                value = _num(copy_corr(rgb, out_xy, match, load_rgb(path), other_xy, other_match))
             except Exception:
                 others_skipped[label] = "unreadable"
                 unreadable.append(label)

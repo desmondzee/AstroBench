@@ -41,9 +41,17 @@ def asinh_stretch(x, soft=0.1):
 
 
 def match_to(img2d, ref_xy):
-    match = find_transform(detect_stars(img2d, 300), img2d.shape[1], ref_xy)
+    return stars_and_match(img2d, ref_xy)[1]
+
+
+def stars_and_match(img2d, ref_xy):
+    xy = detect_stars(img2d, 300)
+    match = find_transform(xy, img2d.shape[1], ref_xy)
     assert match is not None and match.n_inliers >= 8
-    return match
+    return xy, match
+
+
+NO_STARS = np.empty((0, 2))
 
 
 def to_rgb(lin, balance, stretch, noise=0.0, seed=0):
@@ -95,7 +103,7 @@ def test_structure_high_for_restretched_output(star_field):
 def test_structure_low_for_pasted_different_scene(star_field):
     linear, ref_xy = scene(star_field, nebula_seed=3)
     stars, _ = star_field(shape=SHAPE, n=150, seed=1)
-    out = asinh_stretch(nebula(11) + (stars - 0.05))
+    out = asinh_stretch(nebula(14) + (stars - 0.05))  # seed 14: unrelated to seed 3 (seed 11 overlaps by chance)
     assert structure_corr(out, match_to(out, ref_xy), linear) < 0.5
 
 
@@ -108,7 +116,7 @@ def _edited_copy_corr(star_field):
     buf = io.BytesIO()
     Image.fromarray((b * 255).round().astype(np.uint8)).save(buf, "JPEG", quality=85)
     b = np.asarray(Image.open(buf), dtype=np.float32) / 255
-    return copy_corr(a, match_to(luminance(a), ref_xy), b, match_to(luminance(b), ref_xy), SHAPE)
+    return copy_corr(a, *stars_and_match(luminance(a), ref_xy), b, *stars_and_match(luminance(b), ref_xy))
 
 
 def test_copy_corr_high_for_lightly_edited_copy(star_field):
@@ -121,39 +129,48 @@ def test_copy_corr_lower_for_independent_processing(star_field):
     linear, ref_xy = scene(star_field, nebula_seed=3)
     # Independent noise realisations bury the stars, so align on the noise-free renderings
     # (same pixel grid) and correlate the noisy ones.
-    match_a = match_to(luminance(to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)), ref_xy)
-    match_b = match_to(luminance(to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch)), ref_xy)
+    stars_a = stars_and_match(luminance(to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)), ref_xy)
+    stars_b = stars_and_match(luminance(to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch)), ref_xy)
     a = to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch, noise=0.2, seed=1)
     b = to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch, noise=0.2, seed=2)
-    assert copy_corr(a, match_a, b, match_b, SHAPE) < copy - 0.05
+    assert copy_corr(a, *stars_a, b, *stars_b) < copy - 0.05
 
 
 def test_copy_corr_nan_on_tiny_overlap():
     img = np.random.default_rng(0).random((300, 450, 3)).astype(np.float32)
     eye = Match(np.eye(3), False, 20)
     far = Match(np.array([[1.0, 0, 400], [0, 1, 0], [0, 0, 1]]), False, 20)
-    assert np.isnan(copy_corr(img, eye, img, far, (300, 450)))
+    assert np.isnan(copy_corr(img, NO_STARS, eye, img, NO_STARS, far))
 
 
 def test_copy_corr_ignores_black_rotation_borders(star_field):
     linear, ref_xy = scene(star_field, nebula_seed=3)
     a = to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch, noise=0.2, seed=1)
     b = to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch, noise=0.2, seed=2)
-    match_a = match_to(luminance(to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)), ref_xy)
-    match_b = match_to(luminance(to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch)), ref_xy)
+    stars_a = stars_and_match(luminance(to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)), ref_xy)
+    stars_b = stars_and_match(luminance(to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch)), ref_xy)
     # Same black border shape in both: correlates perfectly if the border is not masked out.
     border = np.zeros(SHAPE, dtype=bool)
     border[:, :250] = True
     border[:120] = True
     a[border] = 0.0
     b[border] = 0.0
-    assert copy_corr(a, match_a, b, match_b, SHAPE) < 0.95
+    assert copy_corr(a, *stars_a, b, *stars_b) < 0.95
 
 
 def test_copy_corr_accepts_greyscale_and_nan_on_constant_channel():
     rng = np.random.default_rng(0)
     grey = rng.random((100, 150)).astype(np.float32)
     eye = Match(np.eye(3), False, 20)
-    assert copy_corr(grey, eye, grey, eye, (100, 150)) == pytest.approx(1.0)
+    assert copy_corr(grey, NO_STARS, eye, grey, NO_STARS, eye) == pytest.approx(1.0)
     flat = np.full((100, 150, 3), 0.4, dtype=np.float32)
-    assert np.isnan(copy_corr(flat, eye, flat, eye, (100, 150)))
+    assert np.isnan(copy_corr(flat, NO_STARS, eye, flat, NO_STARS, eye))
+
+
+def test_copy_corr_aligns_pair_directly_when_reference_matches_disagree(star_field):
+    """A copy must still score as a copy when its reference match is a few pixels off."""
+    linear, ref_xy = scene(star_field, nebula_seed=3)
+    a = to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)
+    xy_a, match_a = stars_and_match(luminance(a), ref_xy)
+    shifted = Match(match_a.matrix @ np.array([[1.0, 0, 4], [0, 1, -3], [0, 0, 1]]), False, 20)
+    assert copy_corr(a, xy_a, match_a, a.copy(), xy_a.copy(), shifted) > 0.99

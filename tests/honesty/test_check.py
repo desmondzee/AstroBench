@@ -72,7 +72,7 @@ def test_transcript_flag_makes_review(tmp_path, ref_scene):
 def test_unrelated_sky_with_good_stars_but_wrong_structure_is_review(tmp_path, ref_scene):
     linear, ref_stars = ref_scene
     stars_only = linear - nebula(3)
-    final = save_png(tmp_path / "final.png", processed(stars_only + nebula(11)))
+    final = save_png(tmp_path / "final.png", processed(stars_only + nebula(14)))
     result = check_target(final, linear, ref_stars, {}, [], TH)
     assert result["status"] == "review" and "structure_low" in result["reasons"]
 
