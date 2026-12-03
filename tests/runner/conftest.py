@@ -1,7 +1,5 @@
 from dataclasses import dataclass, field
-from pathlib import Path
 
-import png
 import pytest
 
 
@@ -25,24 +23,6 @@ FIVE_TARGETS = [
 ]
 
 
-def write_png(path: Path, bitdepth: int = 16, greyscale: bool = False, alpha: bool = False,
-              size: tuple[int, int] = (4, 3)) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    w, h = size
-    planes = (1 if greyscale else 3) + (1 if alpha else 0)
-    maxval = (1 << bitdepth) - 1
-    rows = [[(x * 7 + y * 3) % (maxval + 1) for x in range(w * planes)] for y in range(h)]
-    with open(path, "wb") as f:
-        png.Writer(w, h, bitdepth=bitdepth, greyscale=greyscale, alpha=alpha).write(f, rows)
-    return path
-
-
 @pytest.fixture
 def five_targets():
     return list(FIVE_TARGETS)
-
-
-@pytest.fixture
-def png_writer():
-    return write_png
