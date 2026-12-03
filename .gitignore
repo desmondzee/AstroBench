@@ -11,3 +11,5 @@ __pycache__/
 /runs/
 /.scratch/
 /.claude/
+/.tools/
+/.uv-cache/
