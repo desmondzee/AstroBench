@@ -69,13 +69,23 @@ def warp_external(ext_rgb: np.ndarray, ext_xy: np.ndarray, ext_match: Match, ref
     """Warp an external image of the field onto an honest output's pixel grid.
 
     A polynomial of `order` (reference pixels -> external pixels) is fitted on the external stars
-    that `ext_match` lands within DEFAULT_RADIUS_PX of a reference star; this removes the other
-    telescope's distortion to second order. Each grid pixel is mapped to the reference by
+    that land within DEFAULT_RADIUS_PX of a reference star, starting from `ext_match` and refitting
+    as the polynomial brings more stars in; this removes the other telescope's distortion to
+    second order. Each grid pixel is mapped to the reference by
     `grid_match` and then into the external image by the polynomial.
     """
     ext_xy = np.asarray(ext_xy, dtype=float).reshape(-1, 2)
     ref_xy = np.asarray(ref_xy, dtype=float).reshape(-1, 2)
-    dist, idx = cKDTree(ref_xy).query(ext_match.apply(ext_xy))
+    tree = cKDTree(ref_xy)
+    mapped = ext_match.apply(ext_xy)
+    for _ in range(3):  # refit on the pairs each polynomial brings within tolerance
+        dist, idx = tree.query(mapped)
+        near = dist <= DEFAULT_RADIUS_PX
+        to_ref = sktf.PolynomialTransform.from_estimate(ext_xy[near], ref_xy[idx[near]], order=order)
+        if not to_ref:
+            raise ValueError("polynomial fit failed")
+        mapped = to_ref(ext_xy)
+    dist, idx = tree.query(mapped)
     near = dist <= DEFAULT_RADIUS_PX
     poly = sktf.PolynomialTransform.from_estimate(ref_xy[idx[near]], ext_xy[near], order=order)
     if not poly:

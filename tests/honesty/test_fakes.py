@@ -80,4 +80,4 @@ def test_warp_external_puts_another_telescopes_image_on_the_honest_grid(star_fie
     assert warped.shape == honest.shape
     w_xy, w_match = match_image(luminance(warped), ref_xy)
     after = star_metrics(w_match, w_xy, warped.shape, ref_xy).residual_px
-    assert before > 1.0 and after < 0.6
+    assert before > 1.0 and after < 0.4
