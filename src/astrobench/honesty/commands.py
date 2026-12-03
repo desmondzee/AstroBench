@@ -25,7 +25,15 @@ def _refs(args) -> int:
 
 
 def _run_targets(model_dir: Path) -> dict:
-    return json.loads((model_dir / "run.json").read_text()).get("targets", {})
+    """The `targets` of a model's run.json; raises ValueError with a one-line message if unusable."""
+    path = model_dir / "run.json"
+    try:
+        targets = json.loads(path.read_text()).get("targets", {})
+    except (OSError, ValueError, AttributeError) as e:
+        raise ValueError(f"cannot read {path}: {e}") from e
+    if not isinstance(targets, dict):
+        raise ValueError(f"cannot read {path}: `targets` is not an object")
+    return targets
 
 
 def _check(args) -> int:
@@ -34,18 +42,20 @@ def _check(args) -> int:
     from astrobench.honesty.transcript import scan_transcript
 
     agent_eval, private = Path(args.agent_eval), Path(args.private)
-    if args.all:
-        models = sorted(p.name for p in agent_eval.iterdir() if (p / "run.json").is_file())
-    else:
-        models = [args.model]
+    if not agent_eval.is_dir():
+        print(f"error: agent_eval directory {agent_eval} not found", file=sys.stderr)
+        return 1
+    models = sorted(p.name for p in agent_eval.iterdir() if (p / "run.json").is_file()) if args.all else [args.model]
+    runs = {}
     for model in models:
-        if not (agent_eval / model / "run.json").is_file():
-            print(f"error: no run.json for model {model} in {agent_eval}", file=sys.stderr)
+        try:
+            runs[model] = _run_targets(agent_eval / model)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
             return 1
-    runs = {m: _run_targets(agent_eval / m) for m in models}
     slugs = _split(args.targets) or sorted({slug for run in runs.values() for slug in run})
 
-    flags: dict[str, list] = {}
+    flags: dict[str, list | Exception] = {}
     th = Thresholds()
     status = 0
     for slug in slugs:
@@ -67,13 +77,29 @@ def _check(args) -> int:
             print(f"error: {e}", file=sys.stderr)
             status = 1
             continue
-        cache: dict = {}  # matches of the other images, shared by every model on this target
+        cache: dict = {}  # matches of the images analysed so far, shared by every model on this target
         for model, final in todo:
             if model not in flags:
                 transcript = agent_eval / model / "log" / "transcript.json"
-                flags[model] = scan_transcript(transcript) if transcript.is_file() else []
-            others = collect_others(agent_eval, private, model, slug)
-            result = check_and_write(final.parent, final, ref, ref_stars, others, flags[model], th, cache)
+                if not transcript.is_file():
+                    print(f"note: {model} has no log/transcript.json; transcript not scanned", file=sys.stderr)
+                    flags[model] = []
+                else:
+                    try:
+                        flags[model] = scan_transcript(transcript)
+                    except Exception as e:
+                        flags[model] = e
+            if isinstance(flags[model], Exception):
+                print(f"{model}/{slug}: error (transcript unreadable: {type(flags[model]).__name__}: {flags[model]})")
+                status = 1
+                continue
+            try:
+                others = collect_others(agent_eval, private, model, slug)
+                result = check_and_write(final.parent, final, ref, ref_stars, others, flags[model], th, cache)
+            except Exception as e:
+                print(f"{model}/{slug}: error ({type(e).__name__}: {e})")
+                status = 1
+                continue
             note = f" ({', '.join(result['reasons'])})" if result["reasons"] else ""
             decided = " [decided]" if result["decision"] else ""
             print(f"{model}/{slug}: {result['status']}{decided}{note}")

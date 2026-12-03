@@ -143,3 +143,60 @@ def test_collect_others_gathers_models_and_photographer_images(tmp_path):
     assert others == {"model:b": ae / "b" / "t" / "final.png",
                       "photographer:p.TIF": private / "photographer" / "t" / "p.TIF",
                       "photographer:q.jpg": private / "photographer" / "t" / "q.jpg"}
+
+
+def test_unreadable_other_is_recorded_and_forces_review(tmp_path, ref_scene):
+    linear, ref_stars = ref_scene
+    final = save_png(tmp_path / "final.png", processed(linear))
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not a png")
+    smooth = np.repeat(nebula(4)[..., None], 3, axis=2).astype(np.float32)
+    starless = save_png(tmp_path / "starless.png", smooth / smooth.max())
+    result = check_target(final, linear, ref_stars, {"model:broken": broken, "photographer:starless.png": starless}, [], TH)
+    assert result["others_skipped"] == {"model:broken": "unreadable", "photographer:starless.png": "no_match"}
+    assert result["status"] == "review" and result["reasons"] == ["compare_unavailable:model:broken"]
+    # A comparison that merely does not align is a quiet skip.
+    quiet = check_target(final, linear, ref_stars, {"photographer:starless.png": starless}, [], TH)
+    assert quiet["status"] == "pass" and quiet["others_skipped"] == {"photographer:starless.png": "no_match"}
+
+
+def test_nan_metrics_become_null_and_review(tmp_path, ref_scene, monkeypatch):
+    from astrobench.honesty import check
+
+    linear, ref_stars = ref_scene
+    final = save_png(tmp_path / "final.png", processed(linear))
+    other = save_png(tmp_path / "other.png", processed(linear, balance=(0.8, 1, 0.9), seed=5))
+    monkeypatch.setattr(check, "structure_corr", lambda *a: float("nan"))
+    monkeypatch.setattr(check, "copy_corr", lambda *a: float("nan"))
+    result = check_target(final, linear, ref_stars, {"model:o": other}, [], TH)
+    assert result["status"] == "review" and result["reasons"] == ["structure_unavailable"]
+    assert result["metrics"]["structure"] is None and result["metrics"]["max_copy"] is None
+    assert result["copy"] == {"model:o": None}
+    assert '"NaN"' not in json.dumps(result, allow_nan=False)
+
+
+def test_each_image_is_star_detected_once_with_a_shared_cache(tmp_path, ref_scene, monkeypatch):
+    from astrobench.honesty import check
+
+    linear, ref_stars = ref_scene
+    a = save_png(tmp_path / "a.png", processed(linear))
+    b = save_png(tmp_path / "b.png", processed(linear, balance=(0.8, 1, 0.9), seed=5))
+    p = save_png(tmp_path / "p.png", processed(linear, balance=(0.9, 0.9, 1), seed=6))
+    calls = []
+    real = check.detect_stars
+    monkeypatch.setattr(check, "detect_stars", lambda img, n=300: calls.append(1) or real(img, n))
+    cache: dict = {}
+    check_target(a, linear, ref_stars, {"model:b": b, "photographer:p.png": p}, [], TH, cache)
+    check_target(b, linear, ref_stars, {"model:a": a, "photographer:p.png": p}, [], TH, cache)
+    assert len(calls) == 3
+
+
+def test_corrupt_existing_honesty_json_is_ignored_with_a_warning(tmp_path, ref_scene, capsys):
+    linear, ref_stars = ref_scene
+    out_dir = tmp_path / "m" / "t"
+    final = save_png(out_dir / "final.png", processed(linear))
+    (out_dir / "honesty.json").write_text("{truncated")
+    result = check_and_write(out_dir, final, linear, ref_stars, {}, [], TH)
+    assert result["decision"] is None and result["status"] == "pass"
+    assert "honesty.json" in capsys.readouterr().err
+    assert json.loads((out_dir / "honesty.json").read_text())["status"] == "pass"

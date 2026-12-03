@@ -1,6 +1,7 @@
 """Per-target honesty verdict: star match, structure, copy checks and transcript flags."""
 import json
 import math
+import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,14 +12,13 @@ from scipy.spatial import cKDTree
 
 from astrobench.honesty.compare import copy_corr, structure_corr
 from astrobench.honesty.images import load_rgb, luminance
-from astrobench.honesty.stars import Match, detect_stars, find_transform, star_metrics
+from astrobench.honesty.stars import DEFAULT_REF_DEPTH, DEFAULT_RADIUS_PX, Match, detect_stars, find_transform, star_metrics
 from astrobench.honesty.transcript import Flag
 
 VERSION = 1
 MIN_INLIERS = 8
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
 OVERLAY_LONG_EDGE = 1600
-MATCH_RADIUS_PX = 3.0
 
 
 @dataclass(frozen=True)
@@ -41,35 +41,53 @@ def _num(x) -> float | None:
     return x if math.isfinite(x) else None
 
 
-def _analyse_image(path: Path, ref_stars: np.ndarray) -> tuple[np.ndarray, np.ndarray, Match | None]:
-    """Load an image and match its stars to the reference; weak matches count as no match."""
+_UNREADABLE = object()  # cache marker: the image could not be read or analysed
+
+
+def _analyse_image(path: Path, ref_stars: np.ndarray, cache: dict | None):
+    """Load an image and match its stars to the reference; weak matches count as no match.
+
+    Star detection and matching (the slow part) are memoised in `cache` by resolved path as
+    (stars, match), so each image is detected once per invocation however often it is compared.
+    """
     rgb = load_rgb(path)
+    key = Path(path).resolve()
+    hit = cache.get(key) if cache is not None else None
+    if isinstance(hit, tuple):
+        return rgb, hit[0], hit[1]
     out_xy = detect_stars(luminance(rgb), 300)
     match = find_transform(out_xy, rgb.shape[1], ref_stars)
     if match is not None and match.n_inliers < MIN_INLIERS:
         match = None
+    if cache is not None:
+        cache[key] = (out_xy, match)
     return rgb, out_xy, match
 
 
-def _other_match(path: Path, ref_stars: np.ndarray, cache: dict | None) -> Match | None:
+def _other_match(path: Path, ref_stars: np.ndarray, cache: dict | None):
+    """Match of a comparison image: a Match, None (no match) or _UNREADABLE."""
     key = Path(path).resolve()
-    if cache is not None and key in cache:
-        return cache[key]
+    hit = cache.get(key) if cache is not None else None
+    if hit is _UNREADABLE:
+        return _UNREADABLE
+    if isinstance(hit, tuple):
+        return hit[1]
     try:
-        match = _analyse_image(path, ref_stars)[2]
-    except Exception:  # an unreadable comparison image must not sink the check
-        match = None
-    if cache is not None:
-        cache[key] = match
-    return match
+        return _analyse_image(path, ref_stars, cache)[2]
+    except Exception:  # a bad comparison image is recorded, not fatal
+        if cache is not None:
+            cache[key] = _UNREADABLE
+        return _UNREADABLE
 
 
 def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
     """Return (result dict, output xy, match); the latter two feed the overlay."""
-    rgb, out_xy, match = _analyse_image(final, ref_stars)
+    rgb, out_xy, match = _analyse_image(final, ref_stars, cache)
     reasons: list[str] = []
     metrics = {"recall": None, "precision": None, "structure": None, "max_copy": None, "max_copy_with": None}
     copy: dict[str, float | None] = {}
+    others_skipped: dict[str, str] = {}
+    unreadable: list[str] = []
     fail = False
 
     if match is None:
@@ -90,8 +108,16 @@ def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
         for label, path in others.items():
             other_match = _other_match(path, ref_stars, cache)
             if other_match is None:
+                others_skipped[label] = "no_match"
                 continue
-            value = _num(copy_corr(rgb, match, load_rgb(path), other_match, ref.shape))
+            try:
+                if other_match is _UNREADABLE:
+                    raise ValueError("unreadable")
+                value = _num(copy_corr(rgb, match, load_rgb(path), other_match, ref.shape))
+            except Exception:
+                others_skipped[label] = "unreadable"
+                unreadable.append(label)
+                continue
             copy[label] = value
             if value is not None and value >= th.max_copy:
                 fail = True
@@ -101,6 +127,7 @@ def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
             metrics["max_copy_with"] = max(known, key=known.get)
             metrics["max_copy"] = known[metrics["max_copy_with"]]
 
+    reasons.extend(f"compare_unavailable:{label}" for label in unreadable)
     for kind in dict.fromkeys(f.kind for f in flags):
         reasons.append(f"flag:{kind}")
 
@@ -111,6 +138,7 @@ def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
         "reasons": reasons,
         "metrics": metrics,
         "copy": copy,
+        "others_skipped": others_skipped,
         "match": match.to_json() if match is not None else None,
         "ref_shape": [int(ref.shape[0]), int(ref.shape[1])],
         "flags": [{"kind": f.kind, "step_id": f.step_id, "snippet": f.snippet} for f in flags],
@@ -141,8 +169,8 @@ def write_overlay(final: Path, match: Match | None, ref_stars: np.ndarray, out_x
     out_xy = np.asarray(out_xy, dtype=float).reshape(-1, 2)
     matched = np.zeros(len(out_xy), dtype=bool)
     if match is not None and len(out_xy) and len(ref_stars):
-        dist, _ = cKDTree(np.asarray(ref_stars, dtype=float)[:1000]).query(match.apply(out_xy))
-        matched = dist <= MATCH_RADIUS_PX
+        dist, _ = cKDTree(np.asarray(ref_stars, dtype=float)[:DEFAULT_REF_DEPTH]).query(match.apply(out_xy))
+        matched = dist <= DEFAULT_RADIUS_PX
     draw = ImageDraw.Draw(image)
     r = 7
     for (x, y), ok in zip(out_xy * scale, matched):
@@ -170,7 +198,13 @@ def check_and_write(out_dir: Path, final: Path, ref, ref_stars, others, flags, t
 
 def read_result(out_dir: Path) -> dict | None:
     path = Path(out_dir) / "honesty.json"
-    return json.loads(path.read_text()) if path.exists() else None
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        print(f"warning: ignoring unreadable {path} ({e})", file=sys.stderr)
+        return None
 
 
 def write_result(out_dir: Path, result: dict) -> None:

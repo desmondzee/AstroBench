@@ -6,8 +6,12 @@ import numpy as np
 import sep
 from scipy.spatial import cKDTree
 
-# Bright nebulae in full-size outputs push many pixels over threshold; SEP's default stack (300k) overflows.
+# Full-size final.png files (e.g. agent_eval/gpt-6-2-sol-medium/m82, ~3800x2100) put more than SEP's default
+# 300k active pixels over threshold and raise "internal pixel buffer full"; this limit lets them through.
 sep.set_extract_pixstack(20_000_000)
+
+DEFAULT_RADIUS_PX = 3.0  # match tolerance in reference pixels
+DEFAULT_REF_DEPTH = 1000  # reference stars used for precision
 
 
 def detect_stars(img: np.ndarray, max_stars: int = 300) -> np.ndarray:
@@ -88,10 +92,10 @@ def star_metrics(
     out_xy: np.ndarray,
     out_shape: tuple[int, ...],
     ref_xy: np.ndarray,
-    radius_px: float = 3.0,
+    radius_px: float = DEFAULT_RADIUS_PX,
     n_ref: int = 100,
     n_out: int = 100,
-    ref_depth: int = 1000,
+    ref_depth: int = DEFAULT_REF_DEPTH,
 ) -> StarMetrics:
     """Recall of reference stars inside the output footprint, and precision of output stars."""
     h, w = out_shape[:2]
