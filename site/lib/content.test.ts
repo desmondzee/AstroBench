@@ -1,8 +1,11 @@
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Row } from "./bt";
-import { describeReason, passingRuns, pickHero, topModels } from "./content";
+import type { RatingsPayload, Row } from "./bt";
+import { describeReason, heroProps, passingRuns, pickHero, topModels } from "./content";
 import { getManifest, type Manifest } from "./manifest";
+import { mediaUrl } from "./media";
+
+type RatingScopes = RatingsPayload["scopes"];
 
 const FIXTURES = path.join(import.meta.dirname, "..", "test", "fixtures");
 
@@ -36,6 +39,14 @@ describe("passingRuns", () => {
   });
 });
 
+const scopes = (overall: Row[] | null, perTarget: Record<string, Row[]> = {}): RatingScopes | null =>
+  overall === null
+    ? null
+    : {
+        overall: { all: overall, astro: [], public: [] },
+        ...Object.fromEntries(Object.entries(perTarget).map(([t, rows]) => [t, { all: rows, astro: [], public: [] }])),
+      };
+
 describe("pickHero", () => {
   it("falls back to the first passing run before any ratings exist", () => {
     const m = fixture();
@@ -45,20 +56,32 @@ describe("pickHero", () => {
 
   it("falls back to the first passing run while no real votes are in", () => {
     const m = fixture();
-    const hero = pickHero(m, [row("gpt-6-2-sol-medium", 1100, 0), row("claude-opus-5-5-medium", 900, 0)]);
+    const hero = pickHero(m, scopes([row("gpt-6-2-sol-medium", 1100, 0), row("claude-opus-5-5-medium", 900, 0)]));
     expect(hero).toMatchObject({ model: "claude-opus-5-5-medium", target: "california" });
   });
 
   it("uses a passing image from the top-rated model", () => {
     const m = fixture();
-    const hero = pickHero(m, [row("gpt-6-2-sol-medium", 1100), row("claude-opus-5-5-medium", 900)]);
+    const hero = pickHero(m, scopes([row("gpt-6-2-sol-medium", 1100), row("claude-opus-5-5-medium", 900)]));
     expect(hero).toMatchObject({ model: "gpt-6-2-sol-medium", target: "california", status: "pass" });
+  });
+
+  it("takes the top model's best-rated target, not just its first", () => {
+    const m = fixture();
+    const overall = [row("claude-opus-5-5-medium", 1100), row("gpt-6-2-sol-medium", 900)];
+    const perTarget = {
+      california: [row("gpt-6-2-sol-medium", 1050), row("claude-opus-5-5-medium", 950)],
+      eagle: [row("claude-opus-5-5-medium", 1200), row("gpt-6-2-sol-medium", 800, 0, "review")],
+    };
+    expect(pickHero(m, scopes(overall, perTarget))).toMatchObject({ model: "claude-opus-5-5-medium", target: "eagle" });
+    // Without per-target ratings it keeps manifest order.
+    expect(pickHero(m, scopes(overall))).toMatchObject({ model: "claude-opus-5-5-medium", target: "california" });
   });
 
   it("skips a top model that has no passing image", () => {
     const m = fixture();
     m.runs = m.runs.map((r) => (r.model === "gpt-6-2-sol-medium" ? { ...r, status: "fail" as const } : r));
-    const hero = pickHero(m, [row("gpt-6-2-sol-medium", 1100), row("claude-opus-5-5-medium", 900)]);
+    const hero = pickHero(m, scopes([row("gpt-6-2-sol-medium", 1100), row("claude-opus-5-5-medium", 900)]));
     expect(hero?.model).toBe("claude-opus-5-5-medium");
   });
 
@@ -66,6 +89,25 @@ describe("pickHero", () => {
     const m = fixture();
     m.runs = m.runs.map((r) => ({ ...r, status: "review" as const }));
     expect(pickHero(m, null)).toBeNull();
+  });
+});
+
+describe("heroProps", () => {
+  it("uses only the model-neutral hero path", () => {
+    const m = fixture();
+    const run = pickHero(m, null)!;
+    const props = heroProps(m, run);
+    expect(props.src).toBe(mediaUrl(run.hero!));
+    expect(props.caption).toBe("California Nebula");
+  });
+
+  it("has no image rather than falling back to the display path", () => {
+    const m = fixture();
+    const { hero: _hero, ...run } = pickHero(m, null)!;
+    void _hero;
+    const props = heroProps(m, run);
+    expect(props.src).toBeNull();
+    expect(JSON.stringify(props)).not.toContain(run.display);
   });
 });
 

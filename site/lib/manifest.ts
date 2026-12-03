@@ -50,6 +50,11 @@ export interface Run {
   reasons?: string[];
   /** A human reviewer's recorded reason, when the status was decided by hand. */
   decisionReason?: string | null;
+  /**
+   * Pass runs only: a model-neutral copy of the display image at `h/<random id>.webp`, unrelated to
+   * vote ids. The home hero uses only this, so the page never names the hero's model.
+   */
+  hero?: string;
 }
 
 export interface Manifest {

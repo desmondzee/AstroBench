@@ -3,25 +3,25 @@ import { formatArgs, parseTranscript, stepSummary } from "./transcript";
 
 describe("stepSummary", () => {
   it("uses the first non-empty line of text, trimmed", () => {
-    expect(stepSummary({ role: "assistant", text: "\n  Stacking the H frames now.\nThen O.", tools: [] })).toBe(
+    expect(stepSummary({ text: "\n  Stacking the H frames now.\nThen O.", tools: [] })).toBe(
       "Stacking the H frames now.",
     );
   });
 
   it("shortens long lines with an ellipsis", () => {
-    const summary = stepSummary({ role: "assistant", text: "x".repeat(300), tools: [] }, 40);
+    const summary = stepSummary({ text: "x".repeat(300), tools: [] }, 40);
     expect(summary).toHaveLength(40);
     expect(summary.endsWith("…")).toBe(true);
   });
 
   it("names the tools when there is no text", () => {
     expect(
-      stepSummary({ role: "assistant", text: "", tools: [{ name: "bash", args: {} }, { name: "read", args: {} }] }),
+      stepSummary({ text: "", tools: [{ name: "bash", args: {} }, { name: "read", args: {} }] }),
     ).toBe("bash, read");
   });
 
   it("falls back to a placeholder for an empty step", () => {
-    expect(stepSummary({ role: "user", text: "  ", tools: [] })).toBe("(empty)");
+    expect(stepSummary({ text: "  ", tools: [] })).toBe("(empty)");
   });
 });
 
@@ -50,9 +50,9 @@ describe("parseTranscript", () => {
         { text: "orphan", tools: "nope" },
       ]),
     ).toEqual([
-      { role: "assistant", text: "hi", tools: [{ name: "bash", args: { command: "ls" } }] },
-      { role: "tool", text: "", tools: [] },
-      { role: "unknown", text: "orphan", tools: [] },
+      { role: "assistant", text: "hi", tools: [{ name: "bash", args: { command: "ls" } }], summary: "hi" },
+      { role: "tool", text: "", tools: [], summary: "(empty)" },
+      { role: "unknown", text: "orphan", tools: [], summary: "orphan" },
     ]);
   });
 

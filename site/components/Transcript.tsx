@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, type SyntheticEvent } from "react";
-import { formatArgs, parseTranscript, stepSummary, type TranscriptStep } from "@/lib/transcript";
+import { memo, useState, type SyntheticEvent } from "react";
+import { formatArgs, parseTranscript, type TranscriptStep } from "@/lib/transcript";
 import styles from "./Transcript.module.css";
 
 const PAGE = 100;
@@ -70,7 +70,8 @@ export default function Transcript({ src, note }: { src: string; note: string })
   );
 }
 
-function Step({ index, step }: { index: number; step: TranscriptStep }) {
+// Memoised: "Show more" re-renders the list, and earlier steps never change.
+const Step = memo(function Step({ index, step }: { index: number; step: TranscriptStep }) {
   const [open, setOpen] = useState(false);
   return (
     <li>
@@ -78,7 +79,7 @@ function Step({ index, step }: { index: number; step: TranscriptStep }) {
         <summary className={styles.stepSummary}>
           <span className={`${styles.index} label tabular`}>{index}</span>
           <span className={`${styles.role} label`}>{step.role}</span>
-          <span className={styles.line}>{stepSummary(step)}</span>
+          <span className={styles.line}>{step.summary}</span>
         </summary>
         {open && (
           <div className={styles.body}>
@@ -94,4 +95,4 @@ function Step({ index, step }: { index: number; step: TranscriptStep }) {
       </details>
     </li>
   );
-}
+});

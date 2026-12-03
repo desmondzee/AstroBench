@@ -91,6 +91,8 @@
 
 .text {
   max-width: 80ch;
+  max-height: 24rem;
+  overflow-y: auto;
   font-size: var(--text-body-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

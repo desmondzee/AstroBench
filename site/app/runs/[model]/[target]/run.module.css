@@ -77,6 +77,12 @@
   max-width: var(--measure);
   list-style: disc;
   padding-left: 1.25em;
+  overflow-wrap: anywhere;
+}
+
+/* Reasons and reviewer notes can carry long codes or slugs. */
+.decision {
+  overflow-wrap: anywhere;
 }
 
 /* Agent-written markdown: kept to the page's own type, quiet and readable. */
@@ -90,10 +96,10 @@
   margin-top: 0.9em;
 }
 
-.markdown h1,
-.markdown h2,
 .markdown h3,
-.markdown h4 {
+.markdown h4,
+.markdown h5,
+.markdown h6 {
   margin-top: 1.6em;
   color: var(--color-primary);
   font-size: var(--text-body);

@@ -1,5 +1,7 @@
-import type { Row } from "./bt";
+import type { RatingsPayload, Row } from "./bt";
+import { shortName } from "./format";
 import type { Manifest, ModelInfo, Run, RunStatus } from "./manifest";
+import { mediaUrl } from "./media";
 
 /** Runs whose image passed the honesty check, in manifest order. */
 export function passingRuns(manifest: Manifest, target?: string): Run[] {
@@ -12,16 +14,43 @@ function rankedRows(rows: Row[] | null): Row[] {
 }
 
 /**
- * The home hero: a passing image by the top-rated model (overall, all voters), taking that
- * model's first passing target in manifest order. Before ratings exist, the first passing run.
+ * The home hero: the top-rated passing image. Takes the top model overall (all voters) that has a
+ * passing image, then its passing run on the target where that model rates highest (ties and
+ * unrated targets keep manifest order). Before ratings exist, the first passing run.
  */
-export function pickHero(manifest: Manifest, rows: Row[] | null): Run | null {
+export function pickHero(manifest: Manifest, scopes: RatingsPayload["scopes"] | null): Run | null {
   const passing = passingRuns(manifest);
-  for (const { model } of rankedRows(rows)) {
-    const run = passing.find((r) => r.model === model);
-    if (run) return run;
+  const targetRating = (run: Run) =>
+    scopes?.[run.target]?.all?.find((r) => r.model === run.model)?.rating ?? -Infinity;
+  for (const { model } of rankedRows(scopes?.overall?.all ?? null)) {
+    const runs = passing.filter((r) => r.model === model);
+    if (runs.length > 0) return runs.reduce((best, r) => (targetRating(r) > targetRating(best) ? r : best));
   }
   return passing[0] ?? null;
+}
+
+export interface HeroProps {
+  /** The model-neutral `h/<id>.webp` copy, or null: never the display path, which names the model. */
+  src: string | null;
+  alt: string;
+  /** The target's short name. */
+  caption: string | null;
+  width?: number;
+  height?: number;
+}
+
+/** What the home hero may show about a run: the image's neutral copy and the target, never the model. */
+export function heroProps(manifest: Manifest, run: Run | null): HeroProps {
+  const target = manifest.targets.find((t) => t.slug === run?.target);
+  const name = target ? shortName(target.name) : null;
+  if (!run?.hero) return { src: null, alt: "", caption: name };
+  return {
+    src: mediaUrl(run.hero),
+    alt: name ? `The ${name}, processed by one of the agents` : "",
+    caption: name,
+    width: run.width,
+    height: run.height,
+  };
 }
 
 export interface RankedModel {

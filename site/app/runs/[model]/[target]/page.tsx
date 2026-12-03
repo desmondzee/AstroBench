@@ -2,16 +2,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import Markdown, { type Components } from "react-markdown";
+import Notes from "@/components/Notes";
 import Transcript from "@/components/Transcript";
 import { describeReason, STATUS_LABELS } from "@/lib/content";
 import { formatCost, formatDuration, shortName } from "@/lib/format";
 import { getManifest, mediaUrl, type Manifest } from "@/lib/manifest";
 import styles from "./run.module.css";
-
-// Agent notes link images in their own workspace, which isn't published; drop them rather than
-// request broken (or external) URLs. Raw HTML is skipped too.
-const NOTES_COMPONENTS: Components = { img: () => null };
 
 export function generateStaticParams() {
   return getManifest().runs.map((r) => ({ model: r.model, target: r.target }));
@@ -97,7 +93,9 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
               </li>
             ))}
           </ul>
-          {run.decisionReason && <p className="body secondary measure">Reviewer: {run.decisionReason}</p>}
+          {run.decisionReason && (
+            <p className={`${styles.decision} body secondary measure`}>Reviewer: {run.decisionReason}</p>
+          )}
         </section>
       )}
 
@@ -107,9 +105,7 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
             The agent&rsquo;s notes
           </h2>
           <div className={`${styles.markdown} body`}>
-            <Markdown skipHtml components={NOTES_COMPONENTS}>
-              {run.notes}
-            </Markdown>
+            <Notes markdown={run.notes} />
           </div>
         </section>
       )}

@@ -54,7 +54,8 @@
       "width": 1600,
       "height": 852,
       "reasons": [],
-      "decisionReason": null
+      "decisionReason": null,
+      "hero": "h/c86b5858929ef87d4cf4.webp"
     },
     {
       "model": "gpt-6-2-sol-medium",
@@ -67,7 +68,8 @@
       "width": 1600,
       "height": 900,
       "reasons": [],
-      "decisionReason": null
+      "decisionReason": null,
+      "hero": "h/aa115f59dc51eafa0aaa.webp"
     },
     {
       "model": "kimi-k3-1-pro-medium",
@@ -93,7 +95,8 @@
       "width": 1600,
       "height": 945,
       "reasons": [],
-      "decisionReason": null
+      "decisionReason": null,
+      "hero": "h/6dcebda11b3740605958.webp"
     },
     {
       "model": "gpt-6-2-sol-medium",

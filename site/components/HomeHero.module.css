@@ -1,0 +1,64 @@
+/* Full-bleed hero: the image runs under the floating nav to the viewport edges; the line and the
+   one action sit low on a fade to the page ground. */
+
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 100svh;
+  margin-top: calc(var(--header-height) * -1);
+  padding-top: var(--header-height);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* No neutral image to show: a quiet, colourless glow instead, so no hue is implied. */
+.plain {
+  background:
+    radial-gradient(ellipse 70% 55% at 70% 20%, rgb(237 236 232 / 0.07), transparent 70%),
+    radial-gradient(ellipse 50% 40% at 15% 60%, rgb(237 236 232 / 0.04), transparent 70%),
+    var(--color-void);
+}
+
+.image {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+}
+
+/* Legibility: darken the lower half into the page ground so the hero ends without a seam. */
+.hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(to bottom, rgb(5 5 6 / 0) 35%, rgb(5 5 6 / 0.55) 70%, var(--color-void) 100%);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 10);
+  padding-bottom: calc(var(--spacing) * 16);
+}
+
+.headline span {
+  display: block;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--spacing) * 4);
+}
+
+.caption {
+  color: var(--color-secondary);
+}

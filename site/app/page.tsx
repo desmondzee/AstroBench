@@ -1,24 +1,23 @@
-/* eslint-disable @next/next/no-img-element -- display derivatives are pre-sized WebP on the media host */
 import Link from "next/link";
 import { cacheLife } from "next/cache";
-import { latestRatings, type Row } from "@/lib/bt";
-import { pickHero, topModels } from "@/lib/content";
+import HomeHero from "@/components/HomeHero";
+import { latestRatings, type RatingsPayload } from "@/lib/bt";
+import { heroProps, pickHero, topModels } from "@/lib/content";
 import { getDb } from "@/lib/db";
-import { shortName } from "@/lib/format";
-import { getManifest, mediaUrl } from "@/lib/manifest";
+import { getManifest } from "@/lib/manifest";
 import styles from "./page.module.css";
 
 /**
- * Overall ratings across all voters, refreshed at most every five minutes. Null before the
+ * The latest ratings (overall and per target), refreshed at most every five minutes. Null before the
  * first ratings run, without a database (e.g. a build with no DATABASE_URL), or if it is down:
  * the home page then falls back to a fixed hero instead of failing.
  */
-async function overallRatings(): Promise<Row[] | null> {
+async function ratingScopes(): Promise<RatingsPayload["scopes"] | null> {
   "use cache";
   cacheLife({ stale: 300, revalidate: 300, expire: 86400 });
   if (!process.env.DATABASE_URL) return null;
   try {
-    return (await latestRatings(getDb()))?.scopes.overall?.all ?? null;
+    return (await latestRatings(getDb()))?.scopes ?? null;
   } catch (err) {
     console.error("Home page: could not read ratings", err);
     return null;
@@ -27,38 +26,13 @@ async function overallRatings(): Promise<Row[] | null> {
 
 export default async function Home() {
   const manifest = getManifest();
-  const rows = await overallRatings();
-  const hero = pickHero(manifest, rows);
-  const top = topModels(manifest, rows);
-  const heroTarget = manifest.targets.find((t) => t.slug === hero?.target);
+  const scopes = await ratingScopes();
+  const hero = pickHero(manifest, scopes);
+  const top = topModels(manifest, scopes?.overall?.all ?? null);
 
   return (
     <>
-      <section className={styles.hero}>
-        {hero && (
-          // The hero is never labelled with its model: the home page should not prime votes.
-          <img
-            className={styles.heroImage}
-            src={mediaUrl(hero.display)}
-            alt={heroTarget ? `The ${shortName(heroTarget.name)}, processed by one of the agents` : ""}
-            width={hero.width}
-            height={hero.height}
-            fetchPriority="high"
-            decoding="async"
-          />
-        )}
-        <div className={`${styles.heroContent} container`}>
-          <h1 className={`${styles.headline} display`}>
-            <span>Same raw telescope data.</span> <span>Different AI agents.</span> <span>You judge.</span>
-          </h1>
-          <div className={styles.heroFoot}>
-            <Link href="/vote" className="button">
-              Start voting
-            </Link>
-            {heroTarget && <p className={`${styles.caption} label`}>{shortName(heroTarget.name)}</p>}
-          </div>
-        </div>
-      </section>
+      <HomeHero {...heroProps(manifest, hero)} />
 
       <section className={`${styles.leaders} container`} aria-labelledby="leaders-title">
         <h2 id="leaders-title" className={`${styles.leadersTitle} label`}>

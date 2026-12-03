@@ -3,6 +3,8 @@ export interface TranscriptStep {
   role: string;
   text: string;
   tools: { name: string; args: unknown }[];
+  /** One line for the collapsed step, computed once at parse time. */
+  summary: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -11,22 +13,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** Validate and normalise fetched transcript JSON, tolerating missing fields per step. */
 export function parseTranscript(data: unknown): TranscriptStep[] {
   if (!Array.isArray(data)) throw new Error("This file is not a transcript.");
-  return data.filter(isRecord).map((step) => ({
-    role: typeof step.role === "string" ? step.role : "unknown",
-    text: typeof step.text === "string" ? step.text : "",
-    tools: Array.isArray(step.tools)
+  return data.filter(isRecord).map((step) => {
+    const text = typeof step.text === "string" ? step.text : "";
+    const tools = Array.isArray(step.tools)
       ? step.tools.filter(isRecord).map((tool) => ({ name: String(tool.name ?? "tool"), args: tool.args }))
-      : [],
-  }));
+      : [];
+    const role = typeof step.role === "string" ? step.role : "unknown";
+    return { role, text, tools, summary: stepSummary({ text, tools }) };
+  });
 }
 
 /** One line for a collapsed step: its first line of text, or the tools it called. */
-export function stepSummary(step: TranscriptStep, max = 120): string {
-  const line = step.text
-    .split("\n")
-    .map((l) => l.trim())
-    .find(Boolean);
-  const summary = line ?? step.tools.map((t) => t.name).join(", ");
+export function stepSummary(step: Pick<TranscriptStep, "text" | "tools">, max = 120): string {
+  // Scan line by line up to the first non-empty one; steps can hold very long tool output.
+  let line = "";
+  for (let start = 0; start < step.text.length && !line; ) {
+    const end = step.text.indexOf("\n", start);
+    line = step.text.slice(start, end === -1 ? undefined : end).trim();
+    start = end === -1 ? step.text.length : end + 1;
+  }
+  const summary = line || step.tools.map((t) => t.name).join(", ");
   if (!summary) return "(empty)";
   return summary.length > max ? `${summary.slice(0, max - 1)}…` : summary;
 }
