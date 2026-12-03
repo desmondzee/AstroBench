@@ -1,5 +1,6 @@
 """Web derivatives: 16-bit images to dithered 8-bit WebP, opaque ids, and stretched raw previews."""
 import hashlib
+import os
 from pathlib import Path
 
 import numpy as np
@@ -77,7 +78,12 @@ def write_webp(rgb8: np.ndarray, path: Path, long_edge: int | None, quality: int
         image = image.resize(size, Image.LANCZOS)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    image.save(path, "WEBP", quality=quality, method=4)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")  # atomic: never a half-written file at `path`
+    try:
+        image.save(tmp, "WEBP", quality=quality, method=4)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return image.size
 
 

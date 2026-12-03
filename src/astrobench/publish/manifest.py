@@ -9,10 +9,13 @@ Layout under the media root (served from MEDIA_BASE_URL):
     runs/<model>/transcript.json            reduced, scrubbed transcript
     targets/<slug>/raw-<filter>.webp        one stretched raw light per filter
 
-A derivative newer than all of its sources is kept, not regenerated; `force=True` regenerates everything
-(needed after changing derivative sizes or qualities).
+A derivative is regenerated only when the fingerprint of its sources (path and content hash) or its
+parameters changed since the last build. The fingerprints live in `<media>/.build-state.json`,
+as salted hashes so the file links no vote or hero id to a model. `force=True` regenerates everything.
 """
+import hashlib
 import json
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -44,14 +47,18 @@ from astrobench.publish.derive import (
     write_derivative,
     write_webp,
 )
-from astrobench.runner.collect import INTERMEDIATE_SUFFIXES, scrub_text
+from astrobench.publish.scrub import Scrubber, load_exact_secrets
+from astrobench.runner.collect import INTERMEDIATE_SUFFIXES
 from astrobench.runner.workspace import render_instruction
 from astrobench.targets import load_targets
 
 TEXT_CAP = 2000
 HONESTY_STATUSES = ("pass", "review", "fail")
 MIN_SALT_LENGTH = 32
-SALT_HINT = 'uv run python -c "import secrets; print(secrets.token_hex(32))"'
+MIN_SALT_DISTINCT = 16
+# token_urlsafe, not token_hex: 64 hex digits miss at least one of the 16 hex symbols about 1 time in 4.
+SALT_HINT = 'uv run python -c "import secrets; print(secrets.token_urlsafe(32))"'
+STATE_FILE = ".build-state.json"  # hidden: `publish upload` skips dotfiles
 
 
 def _log(msg: str) -> None:
@@ -60,54 +67,13 @@ def _log(msg: str) -> None:
 
 def check_salt(salt: str | None) -> None:
     """Raise ValueError unless `salt` is long enough that vote ids cannot be guessed from model/target names."""
-    if not salt or len(salt.strip()) < MIN_SALT_LENGTH:
-        raise ValueError(f"the vote id salt must be at least {MIN_SALT_LENGTH} characters; "
-                         f"generate one with: {SALT_HINT}")
+    salt = (salt or "").strip()
+    if len(salt) < MIN_SALT_LENGTH or len(set(salt)) < MIN_SALT_DISTINCT:
+        raise ValueError(f"the vote id salt must be at least {MIN_SALT_LENGTH} characters with at least "
+                         f"{MIN_SALT_DISTINCT} distinct ones; generate one with: {SALT_HINT}")
 
 
 # --- transcripts ---------------------------------------------------------------------------------------------
-
-def _cap(text: str) -> str:
-    return text if len(text) <= TEXT_CAP else text[:TEXT_CAP - 1] + "…"
-
-
-def _cap_all(value):
-    """Cap every string (keys included) in a JSON value."""
-    if isinstance(value, str):
-        return _cap(value)
-    if isinstance(value, list):
-        return [_cap_all(v) for v in value]
-    if isinstance(value, dict):
-        return {_cap(str(k)): _cap_all(v) for k, v in value.items()}
-    return value
-
-
-def _scrub_strings(value):
-    """Scrub every string (keys included) in a JSON value on its own."""
-    if isinstance(value, str):
-        return scrub_text(value)
-    if isinstance(value, list):
-        return [_scrub_strings(v) for v in value]
-    if isinstance(value, dict):
-        return {scrub_text(str(k)): _scrub_strings(v) for k, v in value.items()}
-    return value
-
-
-def _scrub_json(value):
-    """Scrub a JSON value with its key/value context, then string by string.
-
-    A secret stored as a dict value (`{"api_key": "..."}`) is only recognisable next to its key, so the
-    serialised JSON is scrubbed first; the scrubber's replacements never contain quotes or backslashes,
-    so the result still parses.
-    """
-    if isinstance(value, (dict, list)):
-        value = json.loads(scrub_text(json.dumps(value, ensure_ascii=False)))
-    return _scrub_strings(value)
-
-
-def _clean(value):
-    return _cap_all(_scrub_json(value))
-
 
 def _content_text(content) -> str:
     """ATIF message/observation content: a string, or a list of typed parts."""
@@ -128,31 +94,29 @@ def _content_text(content) -> str:
     return json.dumps(content)
 
 
-def reduce_transcript(atif: dict) -> list[dict]:
+def reduce_transcript(atif: dict, scrubber: Scrubber | None = None) -> list[dict]:
     """ATIF transcript -> `[{role, text, tools: [{name, args}]}]`, scrubbed, every string capped at 2000 chars.
 
     Harness `system` steps (the CLI's own prompts and reminders) are dropped, as is hidden reasoning.
     Tool results become their own `tool` step after the call that produced them. Roles, tool names, args
-    (keys and values, with their key context) and text are all scrubbed and capped.
+    (structurally: keys, values and their context) and text all go through the scrubber.
     """
+    scrub = scrubber or Scrubber(cap=TEXT_CAP)
     steps = []
     for step in atif.get("steps", []):
         role = str(step.get("source", "unknown"))
         if role == "system":
             continue
-        tools = [{"name": _clean(str(call.get("function_name", "tool"))), "args": _clean(call.get("arguments"))}
+        tools = [{"name": scrub.string(str(call.get("function_name", "tool"))),
+                  "args": scrub.value(call.get("arguments"))}
                  for call in step.get("tool_calls") or []]
-        steps.append({"role": _clean(role), "text": _clean(_content_text(step.get("message"))), "tools": tools})
+        steps.append({"role": scrub.string(role), "text": scrub.string(_content_text(step.get("message"))),
+                      "tools": tools})
         results = (step.get("observation") or {}).get("results") or []
         output = "\n\n".join(t for t in (_content_text(r.get("content")) for r in results) if t)
         if output:
-            steps.append({"role": "tool", "text": _clean(output), "tools": []})
+            steps.append({"role": "tool", "text": scrub.string(output), "tools": []})
     return steps
-
-
-def _backstop(steps: list[dict]) -> list[dict]:
-    """Final pass over the whole serialised transcript before it is written."""
-    return _cap_all(_scrub_json(steps))
 
 
 # --- inputs --------------------------------------------------------------------------------------------------
@@ -200,37 +164,64 @@ def run_status(info: dict | None, final: Path, honesty: dict | None) -> tuple[st
     return status, [str(r) for r in honesty.get("reasons") or []], (honesty.get("decision") or {}).get("reason")
 
 
-def _intermediates(folder: Path) -> tuple[list[Path], list[Path]]:
-    """(intermediate images sorted by relative path, the folder and its subfolders)."""
+def _intermediates(folder: Path) -> list[Path]:
+    """Intermediate images, sorted by relative path."""
     if not folder.is_dir():
-        return [], []
-    entries = list(folder.rglob("*"))
-    files = [p for p in entries if p.is_file() and not p.is_symlink() and p.suffix.lower() in INTERMEDIATE_SUFFIXES]
-    return sorted(files, key=lambda p: p.relative_to(folder).as_posix()), [folder, *(p for p in entries if p.is_dir())]
+        return []
+    files = [p for p in folder.rglob("*") if p.is_file() and not p.is_symlink()
+             and p.suffix.lower() in INTERMEDIATE_SUFFIXES]
+    return sorted(files, key=lambda p: p.relative_to(folder).as_posix())
 
 
 # --- build ---------------------------------------------------------------------------------------------------
 
-class _Media:
-    """The media root; remembers every path written or kept so stale files can be pruned afterwards."""
+def _content_hash(path: Path) -> str:
+    if not path.exists():
+        return "-"
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "blake2b").hexdigest()
 
-    def __init__(self, root: Path, force: bool = False):
+
+class _Media:
+    """The media root: claims every path written or kept (so stale files can be pruned afterwards) and keeps
+    each derivative's source fingerprint in a sidecar, so unchanged derivatives are not regenerated."""
+
+    def __init__(self, root: Path, salt: str, force: bool = False):
         self.root = Path(root)
+        self.salt = salt
         self.force = force
         self.written: set[Path] = set()
+        try:
+            self.old_state = json.loads((self.root / STATE_FILE).read_text())
+        except (OSError, ValueError):
+            self.old_state = {}
+        self.new_state: dict[str, str] = {}
+        self._hashes: dict[Path, str] = {}  # each source is hashed at most once per build
 
     def path(self, rel: str) -> Path:
         path = self.root / rel
         self.written.add(path)
         return path
 
-    def fresh(self, rel: str, *sources: Path) -> bool:
-        """Claim `rel`; True if it exists and is newer than every existing source (and not forced)."""
+    def fingerprint(self, rel: str, sources, params: str = "") -> str:
+        """A salted hash of the sources and parameters of `rel` (salted, so the sidecar links nothing)."""
+        parts = []
+        for source in map(Path, sources):
+            if source not in self._hashes:
+                self._hashes[source] = _content_hash(source)
+            parts.append(f"{source}:{self._hashes[source]}")
+        text = "\0".join([self.salt, rel, params, *parts])
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def fresh(self, rel: str, *sources: Path, params: str = "") -> bool:
+        """Claim `rel`; True if it exists and was made from these exact sources and parameters."""
         path = self.path(rel)
-        if self.force or not path.is_file():
-            return False
-        made = path.stat().st_mtime_ns
-        return all(made > s.stat().st_mtime_ns for s in sources if s.exists())
+        fp = self.fingerprint(rel, sources, params)
+        self.new_state[rel] = fp
+        return not self.force and path.is_file() and self.old_state.get(rel) == fp
+
+    def save_state(self) -> None:
+        _write_text(self.root / STATE_FILE, json.dumps(self.new_state, indent=0, sort_keys=True) + "\n")
 
     def prune(self) -> int:
         removed = 0
@@ -276,7 +267,7 @@ def _target_previews(packed: Path, slug: str, media: _Media, dark_cache: dict) -
         paths.append(rel)
         if geometry is None:  # the first filter's first light fixes the reference geometry
             geometry = _Geometry(packed, light, dark_cache)
-        if media.fresh(rel, light):
+        if media.fresh(rel, light, params=f"{DISPLAY_LONG_EDGE}:{RAW_QUALITY}"):
             continue
         frame = geometry.stretched() if light == geometry.light else autostretch(prepare_frame(light, packed, dark_cache))
         write_derivative(frame, media.path(rel), DISPLAY_LONG_EDGE, RAW_QUALITY)
@@ -310,14 +301,17 @@ def _preview_rgb8(path: Path) -> np.ndarray:
 
 
 def _write_intermediates(folder: Path, base: str, media: _Media) -> list[str]:
-    files, folders = _intermediates(folder)
-    files = sample_evenly(files)
-    # An unchanged folder gives the same files, so the previous build's i/0..i/n-1 can be kept as they are.
-    previous = []
-    while (media.root / f"{base}/i/{len(previous)}.webp").is_file() and len(previous) < len(files):
-        previous.append(f"{base}/i/{len(previous)}.webp")
-    if previous and all(media.fresh(rel, *files, *folders) for rel in previous):
-        return previous
+    files = sample_evenly(_intermediates(folder))
+    # The set is fingerprinted as a whole (every sampled file), with the number of images it produced.
+    key = f"{base}/i/"
+    fp = media.fingerprint(key, files, f"{INTERMEDIATE_LONG_EDGE}:{INTERMEDIATE_QUALITY}")
+    recorded, _, count = media.old_state.get(key, "").partition(":")
+    kept = [f"{base}/i/{n}.webp" for n in range(int(count))] if count.isdigit() else []
+    if not media.force and recorded == fp and all((media.root / rel).is_file() for rel in kept):
+        media.new_state[key] = f"{fp}:{len(kept)}"
+        for rel in kept:
+            media.path(rel)
+        return kept
     out = []
     for path in files:
         rel = f"{base}/i/{len(out)}.webp"
@@ -328,8 +322,7 @@ def _write_intermediates(folder: Path, base: str, media: _Media) -> list[str]:
             continue
         write_webp(rgb8, media.path(rel), None, INTERMEDIATE_QUALITY)
         out.append(rel)
-    for rel in previous[len(out):]:  # claimed above but not rewritten: let prune remove them
-        media.written.discard(media.root / rel)
+    media.new_state[key] = f"{fp}:{len(out)}"
     return out
 
 
@@ -339,7 +332,7 @@ def _size(path: Path) -> tuple[int, int]:
 
 
 def _publish_run(agent_eval: Path, model: str, target: str, info: dict | None, geometry: _Geometry | None,
-                 packed: Path, media: _Media, salt: str, vote_index: dict) -> dict:
+                 packed: Path, media: _Media, salt: str, vote_index: dict, scrubber: Scrubber) -> dict:
     run_dir = agent_eval / model / target
     final = run_dir / "final.png"
     honesty_path = run_dir / "honesty.json"
@@ -350,7 +343,7 @@ def _publish_run(agent_eval: Path, model: str, target: str, info: dict | None, g
     run = {
         "model": model, "target": target, "status": status, "display": "", "raw": "",
         "intermediates": _write_intermediates(run_dir / "intermediates", base, media),
-        "notes": scrub_text(notes.read_text(errors="replace")) if notes.is_file() else "",
+        "notes": scrubber.string(notes.read_text(errors="replace")) if notes.is_file() else "",
         "width": 0, "height": 0, "reasons": reasons, "decisionReason": decision_reason,
     }
     if status in HONESTY_STATUSES:
@@ -363,50 +356,68 @@ def _publish_run(agent_eval: Path, model: str, target: str, info: dict | None, g
             return rgb
 
         run["display"] = f"{base}/final.webp"
-        if not media.fresh(run["display"], final):
+        if not media.fresh(run["display"], final, params=f"{DISPLAY_LONG_EDGE}:{DISPLAY_QUALITY}"):
             write_derivative(image(), media.path(run["display"]), DISPLAY_LONG_EDGE, DISPLAY_QUALITY)
         run["width"], run["height"] = _size(media.root / run["display"])
         if geometry is not None:
             run["raw"] = f"{base}/raw.webp"
-            if not media.fresh(run["raw"], final, honesty_path, geometry.light):
+            if not media.fresh(run["raw"], final, honesty_path, geometry.light,
+                               params=f"{DISPLAY_LONG_EDGE}:{RAW_QUALITY}"):
                 out_shape = image().shape[:2] if rgb is not None else _size(final)[::-1]
                 frame = geometry.stretched()
                 raw_preview(packed, target, _match(honesty, frame.shape, base), out_shape, media.path(run["raw"]),
                             stretched=frame)
         if status == "pass":
             vid = vote_id(model, target, salt)
-            if not media.fresh(f"v/{vid}.webp", final):
+            if not media.fresh(f"v/{vid}.webp", final, params=f"{VOTE_LONG_EDGE}:{VOTE_QUALITY}"):
                 write_derivative(image(), media.path(f"v/{vid}.webp"), VOTE_LONG_EDGE, VOTE_QUALITY)
-            if not media.fresh(f"z/{vid}.webp", final):
+            if not media.fresh(f"z/{vid}.webp", final, params=f"full:{ZOOM_QUALITY}"):
                 write_derivative(image(), media.path(f"z/{vid}.webp"), None, ZOOM_QUALITY)
             w, h = _size(media.root / f"v/{vid}.webp")
             vote_index[vid] = {"model": model, "target": target, "w": w, "h": h}
             # Re-encoded at its own size and quality, so its bytes (and ETag) never match the public display file.
             run["hero"] = f"h/{hero_id(model, target, salt)}.webp"
-            if not media.fresh(run["hero"], final):
+            if not media.fresh(run["hero"], final, params=f"{HERO_LONG_EDGE}:{HERO_QUALITY}"):
                 write_derivative(image(), media.path(run["hero"]), HERO_LONG_EDGE, HERO_QUALITY)
         rgb = None
     _log(f"{model}/{target}: {status}{' (' + ', '.join(reasons) + ')' if reasons else ''}")
     return run
 
 
-def _write_json(path: Path, value) -> None:
+def _write_text(path: Path, text: str) -> None:
+    """Atomic write: a temp file in the same folder, then `os.replace`."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
-    tmp.replace(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _write_json(path: Path, value, scrubber: Scrubber | None = None) -> None:
+    text = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    _write_text(path, scrubber.serialised(text) if scrubber else text)
 
 
 def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt: str,
-          targets_toml: Path = Path("data/targets.toml"), force: bool = False) -> None:
-    """Write `out_data/manifest.json` (public), `out_data/vote-index.json` (server only) and the media files."""
+          targets_toml: Path = Path("data/targets.toml"), force: bool = False,
+          redact_file: Path | None = None) -> None:
+    """Write `out_data/manifest.json` (public), `out_data/vote-index.json` (server only) and the media files.
+
+    `redact_file` lists literal secrets (one per line) to remove from every published string, on top of
+    WINDSURF_API_KEY / DEVIN_API_KEY from the environment and the structural scrubber.
+    """
     check_salt(salt)
+    exact = load_exact_secrets(redact_file)
+    scrubber = Scrubber(exact, cap=TEXT_CAP)  # transcripts: every string capped
+    notes_scrubber = Scrubber(exact)  # notes are shown whole
     agent_eval, packed, out_data = Path(agent_eval), Path(packed), Path(out_data)
     targets, _ = load_targets(Path(targets_toml))
     models = _models(agent_eval)
     instruction = render_instruction((agent_eval / "instruction.md").read_text(), targets)
 
-    media = _Media(out_media, force=force)
+    media = _Media(out_media, salt, force=force)
     vote_index: dict = {}
     runs, target_entries, dark_cache = [], [], {}
     for target in targets:
@@ -415,7 +426,8 @@ def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt:
                                "rawPreviews": previews})
         for slug, _, run_json in models:
             info = (run_json.get("targets") or {}).get(target.slug)
-            runs.append(_publish_run(agent_eval, slug, target.slug, info, geometry, packed, media, salt, vote_index))
+            runs.append(_publish_run(agent_eval, slug, target.slug, info, geometry, packed, media, salt, vote_index,
+                                     notes_scrubber))
         del geometry
 
     transcripts = {}
@@ -425,7 +437,7 @@ def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt:
             _log(f"{slug}: no log/transcript.json; transcript not published")
             continue
         transcripts[slug] = f"runs/{slug}/transcript.json"
-        _write_json(media.path(transcripts[slug]), _backstop(reduce_transcript(_read_json(source))))
+        _write_json(media.path(transcripts[slug]), reduce_transcript(_read_json(source), scrubber), scrubber)
 
     manifest = {
         "targets": target_entries,
@@ -441,7 +453,8 @@ def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt:
         "instructionMd": instruction,
         "transcripts": transcripts,
     }
-    _write_json(out_data / "manifest.json", manifest)
+    _write_json(out_data / "manifest.json", manifest, scrubber)
     _write_json(out_data / "vote-index.json", vote_index)
+    media.save_state()
     removed = media.prune()
     _log(f"wrote {len(runs)} runs, {len(vote_index)} vote images; pruned {removed} stale media files")

@@ -19,7 +19,8 @@ def _build(args) -> int:
         return 2
     try:
         build(Path(args.agent_eval), Path(args.packed), Path(args.out_data), Path(args.out_media), salt,
-              targets_toml=Path(args.targets_toml), force=args.force)
+              targets_toml=Path(args.targets_toml), force=args.force,
+              redact_file=Path(args.redact_file) if args.redact_file else None)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -38,7 +39,11 @@ def _upload(args) -> int:
         print(f"error: media directory {media} not found; run `astrobench publish build` first", file=sys.stderr)
         return 1
     client = boto3.client("s3", endpoint_url=args.endpoint, region_name=args.region)
-    summary = upload(client, media, args.bucket, args.prefix, dry_run=args.dry_run, prune=args.prune)
+    try:
+        summary = upload(client, media, args.bucket, args.prefix, dry_run=args.dry_run, prune=args.prune)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     verb = "would upload" if args.dry_run else "uploaded"
     print(f"{verb} {len(summary.uploaded)} files, {summary.unchanged} unchanged")
     if summary.deleted:
@@ -59,6 +64,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--targets-toml", default="data/targets.toml")
     p.add_argument("--out-data", default="site/data")
     p.add_argument("--out-media", default="site/public/media")
+    p.add_argument("--redact-file", help="file of literal secrets, one per line, removed from every published "
+                   "string (WINDSURF_API_KEY and DEVIN_API_KEY from the environment are always removed)")
     p.add_argument("--force", action="store_true",
                    help="regenerate every derivative, even those newer than their sources")
     p.set_defaults(func=_build)

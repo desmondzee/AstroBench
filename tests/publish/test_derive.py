@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -166,3 +168,20 @@ def test_to_8bit_peak_memory_is_about_twice_the_input():
     tracemalloc.stop()
     assert peak < 1.6 * img.nbytes  # one float32 working copy plus the uint8 result
     assert np.array_equal(img, original)  # the caller's array is untouched
+
+
+def test_write_webp_is_atomic(tmp_path, monkeypatch):
+    target = tmp_path / "x.webp"
+    good = np.zeros((10, 10, 3), dtype=np.uint8)
+    write_webp(good, target, None, 90)
+    before = target.read_bytes()
+
+    def broken_save(self, fp, *args, **kwargs):
+        Path(fp).write_bytes(b"half a file")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Image.Image, "save", broken_save)
+    with pytest.raises(OSError):
+        write_webp(good + 255, target, None, 90)
+    assert target.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["x.webp"]  # no temp file left behind

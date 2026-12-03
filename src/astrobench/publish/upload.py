@@ -63,6 +63,10 @@ def upload(client, media: Path, bucket: str, prefix: str, dry_run: bool = False,
     exist locally are deleted; anything else under the prefix is only reported.
     """
     media = Path(media)
+    if prune and not any((media / name).is_dir() and any(p.is_file() for p in (media / name).rglob("*"))
+                         for name in MANAGED_DIRS):
+        # An empty or wrong --media folder would otherwise delete every published object.
+        raise ValueError(f"refusing to prune: {media} has no files under {', '.join(MANAGED_DIRS)}")
     remote = list_remote(client, bucket, prefix)
     summary = UploadSummary()
     local_keys = set()

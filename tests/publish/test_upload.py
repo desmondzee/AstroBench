@@ -86,6 +86,17 @@ def test_upload_prune_deletes_only_stale_managed_objects(media):
     assert summary.remote_only == ["round1/notes/keep.txt", "round1/vote.webp"]
 
 
+def test_upload_prune_refuses_without_local_managed_files(tmp_path):
+    empty = tmp_path / "media"
+    (empty / "other").mkdir(parents=True)
+    (empty / "other" / "x.txt").write_text("not a managed file")
+    client = _client()
+    with Stubber(client) as stubber:  # no responses queued: any API call would fail the test
+        with pytest.raises(ValueError, match="refusing to prune"):
+            upload(client, empty, "b", "round1", prune=True)
+        stubber.assert_no_pending_responses()
+
+
 def test_upload_without_prune_deletes_nothing(media):
     client = _client()
     with Stubber(client) as stubber:

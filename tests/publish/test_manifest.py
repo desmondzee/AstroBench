@@ -8,7 +8,7 @@ from astrobench.cli import main
 from astrobench.publish.derive import hero_id, vote_id
 from astrobench.publish.manifest import build, reduce_transcript
 
-SALT = "test-salt-" + "0" * 32
+SALT = "test-salt-abcdefghijklmnopqrstuvwxyz0123456789"
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -166,10 +166,14 @@ def test_build_requires_salt_env(world, monkeypatch, capsys):
     monkeypatch.setenv("VOTE_ID_SALT", "  ")
     assert main(argv) != 0
 
-    monkeypatch.setenv("VOTE_ID_SALT", "x" * 31)  # too short to resist guessing
+    monkeypatch.setenv("VOTE_ID_SALT", SALT[:31])  # too short to resist guessing
     assert main(argv) != 0
     err = capsys.readouterr().err
-    assert "32" in err and "secrets.token_hex(32)" in err
+    assert "32" in err and "secrets.token_urlsafe(32)" in err
+
+    monkeypatch.setenv("VOTE_ID_SALT", "ab" * 40)  # long, but only 2 distinct characters
+    assert main(argv) != 0
+    assert "16 distinct" in capsys.readouterr().err
     assert not world["out_data"].exists() and not world["out_media"].exists()
 
     monkeypatch.setenv("VOTE_ID_SALT", SALT)
@@ -190,8 +194,8 @@ def test_build_prunes_stale_media(world):
 
 
 def test_new_salt_changes_every_public_id(world):
-    first, index1 = _build(world, salt="one" * 11)
-    second, index2 = _build(world, salt="two" * 11)
+    first, index1 = _build(world, salt="one-" + SALT)
+    second, index2 = _build(world, salt="two-" + SALT)
     assert not set(index1) & set(index2)
     heroes = lambda m: {r["hero"] for r in m["runs"] if "hero" in r}  # noqa: E731
     assert not heroes(first) & heroes(second)
@@ -300,14 +304,35 @@ def test_reduce_transcript_caps_keys_and_roles():
     assert all(len(k) <= 2000 for k in step["tools"][0]["args"])
 
 
-def test_build_backstop_scrubs_the_written_transcript(world, monkeypatch):
+def test_build_final_pass_removes_exact_secrets(world, monkeypatch, tmp_path):
     import astrobench.publish.manifest as manifest_mod
 
-    leaky = [{"role": "agent", "text": "", "tools": [{"name": "exec", "args": {"api_key": "Q" * 40}}]}]
-    monkeypatch.setattr(manifest_mod, "reduce_transcript", lambda atif: leaky)
-    _build(world)
+    secret = "plain-words-only"  # nothing heuristic would catch this
+    redact = tmp_path / "redact.txt"
+    redact.write_text(secret + "\n")
+    # Even if the reduction let it through, the final pass over the serialised file removes it.
+    leaky = [{"role": "agent", "text": f"pw {secret}", "tools": [{"name": "exec", "args": {"x": [secret]}}]}]
+    monkeypatch.setattr(manifest_mod, "reduce_transcript", lambda atif, scrubber=None: leaky)
+    notes = world["agent_eval"] / "alpha-medium" / "california" / "notes.md"
+    notes.write_text(f"Used {secret} here.\n")
+    build(world["agent_eval"], world["packed"], world["out_data"], world["out_media"], SALT,
+          targets_toml=world["targets_toml"], redact_file=redact)
     text = (world["out_media"] / "runs/alpha-medium/transcript.json").read_text()
-    assert "Q" * 40 not in text and "<redacted-secret>" in text
+    assert secret not in text and "<redacted-secret>" in text
+    assert secret not in (world["out_data"] / "manifest.json").read_text()
+
+
+def test_build_transcript_scrub_survives_odd_values(world):
+    transcript = world["agent_eval"] / "beta-medium" / "log" / "transcript.json"
+    atif = json.loads(transcript.read_text())
+    atif["steps"].append({"source": "agent", "message": "x", "tool_calls": [
+        {"function_name": "exec", "arguments": {"WINDSURF_API_KEY": None, "n": 12345, "l": ["a"]}},
+        {"function_name": "exec", "arguments": {"name": "WINDSURF_API_KEY", "value": "hunter2-Xk9vQ"}},
+    ]})
+    transcript.write_text(json.dumps(atif))
+    _build(world)
+    text = (world["out_media"] / "runs/beta-medium/transcript.json").read_text()
+    assert "hunter2-Xk9vQ" not in text and '"n": 12345' in text
 
 
 def test_missing_exit_status_is_incomplete(world):
@@ -337,9 +362,12 @@ def test_rebuild_skips_fresh_derivatives(world, monkeypatch):
     assert {p: p.stat().st_mtime_ns for p in media.rglob("*.webp")} == before
     monkeypatch.undo()
 
-    # A newer final.png regenerates that run's derivatives (and only re-reads what it needs).
+    # Touching final.png without changing it regenerates nothing; new content regenerates that run only.
     final = world["agent_eval"] / "alpha-medium" / "california" / "final.png"
     os.utime(final, ns=(final.stat().st_atime_ns, max(before.values()) + 10**9))
+    _build(world)
+    assert {p: p.stat().st_mtime_ns for p in media.rglob("*.webp")} == before
+    world["write_final"](final, seed=321)
     _build(world)
     display = media / "runs/alpha-medium/california/final.webp"
     assert display.stat().st_mtime_ns > before[display]
@@ -373,3 +401,44 @@ def test_sixteen_bit_grey_intermediate_keeps_its_tones(world):
     with Image.open(world["out_media"] / path) as im:
         grey = np.asarray(im.convert("L"), dtype=float)
     assert grey[:, :4].mean() < 20 and grey[:, -4:].mean() > 235 and 100 < grey[:, 28:36].mean() < 160
+
+
+def test_rebuild_uses_source_fingerprints_not_just_mtimes(world):
+    import os
+
+    _build(world)
+    media = world["out_media"]
+    raw = media / "runs/alpha-medium/california/raw.webp"
+    display = media / "runs/alpha-medium/california/final.webp"
+    raw_made, display_made = raw.stat().st_mtime_ns, display.stat().st_mtime_ns
+
+    # honesty.json edited in place with an old mtime: only the raw preview (which uses the match) is redone.
+    honesty_path = world["agent_eval"] / "alpha-medium" / "california" / "honesty.json"
+    old = honesty_path.stat()
+    honesty = json.loads(honesty_path.read_text())
+    honesty["match"]["matrix"][0][2] = 3.5
+    honesty_path.write_text(json.dumps(honesty))
+    os.utime(honesty_path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    _build(world)
+    assert raw.stat().st_mtime_ns > raw_made and display.stat().st_mtime_ns == display_made
+
+    # final.png replaced by different content but given its old mtime: everything from it is redone.
+    final = world["agent_eval"] / "alpha-medium" / "california" / "final.png"
+    old = final.stat()
+    world["write_final"](final, seed=123)
+    os.utime(final, ns=(old.st_atime_ns, old.st_mtime_ns))
+    _build(world)
+    assert display.stat().st_mtime_ns > display_made
+
+
+def test_build_state_links_no_ids_to_models(world):
+    _build(world)
+    state = (world["out_media"] / ".build-state.json").read_text()
+    index = json.loads((world["out_data"] / "vote-index.json").read_text())
+    entries = json.loads(state)
+    assert any(k.startswith("v/") for k in entries)
+    # Values are salted hashes: the same source behind a vote image and a display image never shows.
+    vid = next(iter(index))
+    model, target = index[vid]["model"], index[vid]["target"]
+    assert entries[f"v/{vid}.webp"] != entries[f"runs/{model}/{target}/final.webp"]
+    assert "final.png" not in state and "agent_eval" not in state
