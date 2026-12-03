@@ -1,0 +1,5 @@
+{
+  "3f9a1c07d2e84b5a6c10": { "model": "claude-opus-5-5-medium", "target": "california", "w": 2560, "h": 1363 },
+  "b71e0d5a9c3f28e46d91": { "model": "gpt-6-2-sol-medium", "target": "california", "w": 2560, "h": 1440 },
+  "e0c4a8f26b1d97350a2e": { "model": "claude-opus-5-5-medium", "target": "eagle", "w": 2560, "h": 1512 }
+}

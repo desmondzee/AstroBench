@@ -1,0 +1,18 @@
+.hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: calc(var(--spacing) * 10);
+  min-height: calc(100svh - var(--header-height));
+  padding-bottom: calc(var(--spacing) * 16);
+}
+
+.headline span {
+  display: block;
+}
+
+.about {
+  padding-top: var(--section);
+  color: var(--color-secondary);
+}

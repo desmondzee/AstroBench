@@ -1,0 +1,297 @@
+/*
+ * AstroBench design tokens.
+ * Type scale, tracking, line heights, spacing rhythm, breakpoints and the nav/footer
+ * treatment are lifted from sunday.ai's stylesheet (see the Task 2 report), then
+ * inverted onto a near-black ground. The interface is deliberately colourless:
+ * every hue on the page comes from the astrophotos being judged, so the chrome
+ * never tints how a picture's colour is perceived.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Colour */
+  --color-void: #050506; /* darker than any processed sky background, so image edges read */
+  --color-starlight: #edece8;
+  --color-bg: var(--color-void);
+  --color-primary: var(--color-starlight);
+  --color-secondary: rgb(237 236 232 / 0.6);
+  --color-faint: rgb(237 236 232 / 0.35);
+  --color-border: rgb(237 236 232 / 0.1);
+  --color-hover: rgb(237 236 232 / 0.06);
+  --color-nav-bg: rgb(5 5 6 / 0.72);
+
+  /* Type */
+  --font-sans: var(--font-hanken), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --weight-body: 430; /* light-on-dark reads heavier; trimmed from sunday's 500 */
+  --weight-medium: 500;
+  --weight-strong: 600;
+  --tracking-tight: -0.025em;
+  --tracking-label: 0.025em;
+
+  --text-label: 0.75rem;
+  --text-body-sm: 0.875rem;
+  --text-body: 1rem;
+  --text-h3: 1.5rem;
+  --text-h2: 1.75rem;
+  --text-h1: 2.625rem;
+  --text-display: 3.5rem;
+
+  --leading-label: 1.2;
+  --leading-body: 1.4;
+  --leading-h3: 1.2;
+  --leading-h2: 1.15;
+  --leading-h1: 1.1;
+  --leading-display: 1;
+
+  /* Space and layout */
+  --spacing: 0.25rem;
+  --gutter: 1rem;
+  --section: 8rem;
+  --max-width-content: 108rem;
+  --measure: 60ch;
+  --measure-heading: 24ch;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-full: 999px;
+  --nav-height: 5.9375rem; /* two-row pill on phones; see Nav.module.css */
+  --header-height: calc(var(--nav-height) + var(--gutter) * 2);
+
+  /* Motion */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration: 0.15s;
+}
+
+@media (min-width: 40rem) {
+  :root {
+    --nav-height: 3.75rem;
+  }
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --gutter: 1.5rem;
+    --text-label: 0.875rem;
+    --text-h3: 2rem;
+    --text-h2: 2.625rem;
+    --text-h1: 3.5rem;
+    --text-display: 4.75rem;
+  }
+}
+
+@media (min-width: 64rem) {
+  :root {
+    --section: 12rem;
+    --text-body-sm: 1.125rem;
+    --text-body: 1.25rem;
+    --text-h2: 3rem;
+    --text-h1: 5.25rem;
+    --text-display: 6.5rem;
+  }
+}
+
+/* Base */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  background: var(--color-bg);
+  scroll-padding-top: var(--header-height);
+}
+
+body {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+  color: var(--color-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  font-weight: var(--weight-body);
+  line-height: var(--leading-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+main {
+  flex: 1;
+  padding-top: var(--header-height);
+}
+
+img,
+picture,
+video,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: var(--weight-medium);
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+::selection {
+  background: var(--color-starlight);
+  color: var(--color-void);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-starlight);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+
+/* Type styles */
+
+.display,
+.h1,
+.h2,
+.h3 {
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-tight);
+}
+
+.display {
+  font-size: var(--text-display);
+  line-height: var(--leading-display);
+}
+
+.h1 {
+  font-size: var(--text-h1);
+  line-height: var(--leading-h1);
+}
+
+.h2 {
+  font-size: var(--text-h2);
+  line-height: var(--leading-h2);
+}
+
+.h3 {
+  font-size: var(--text-h3);
+  line-height: var(--leading-h3);
+}
+
+.body {
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+}
+
+.body-sm {
+  font-size: var(--text-body-sm);
+  line-height: var(--leading-body);
+}
+
+.label {
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  letter-spacing: var(--tracking-label);
+}
+
+.secondary {
+  color: var(--color-secondary);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Layout */
+
+.container {
+  width: 100%;
+  max-width: var(--max-width-content);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.measure {
+  max-width: var(--measure);
+}
+
+/* The one primary action on a page */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0 1.5rem;
+  border-radius: var(--radius-full);
+  background: var(--color-starlight);
+  color: var(--color-void);
+  font-size: var(--text-body-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color var(--duration) var(--ease);
+}
+
+.button:hover {
+  background: rgb(237 236 232 / 0.82);
+}
+
+.button-quiet {
+  background: transparent;
+  color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.button-quiet:hover {
+  background: var(--color-hover);
+}
+
+.skip-link {
+  position: fixed;
+  top: var(--gutter);
+  left: var(--gutter);
+  z-index: 100;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus-visible {
+  transform: none;
+}

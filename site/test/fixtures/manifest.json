@@ -1,0 +1,119 @@
+{
+  "targets": [
+    {
+      "slug": "california",
+      "name": "California Nebula (NGC 1499)",
+      "description": "A long ribbon of hydrogen in Perseus, shot through H, O and S filters.",
+      "rawPreviews": ["targets/california/raw-H.webp", "targets/california/raw-O.webp"]
+    },
+    {
+      "slug": "eagle",
+      "name": "Eagle Nebula (M16)",
+      "description": "The Pillars of Creation in Serpens, shot through L, R, G and B filters.",
+      "rawPreviews": ["targets/eagle/raw-L.webp"]
+    }
+  ],
+  "models": [
+    {
+      "slug": "claude-opus-5-5-medium",
+      "label": "Claude Opus 5.5",
+      "lab": "Anthropic",
+      "estCostUsd": 7.55,
+      "activeS": 2466.5,
+      "exitStatus": "complete"
+    },
+    {
+      "slug": "gpt-6-2-sol-medium",
+      "label": "GPT-6.2 Sol",
+      "lab": "OpenAI",
+      "estCostUsd": 3.12,
+      "activeS": 1830.2,
+      "exitStatus": "complete"
+    },
+    {
+      "slug": "kimi-k3-1-pro-medium",
+      "label": "Kimi K3.1 Pro",
+      "lab": "Moonshot AI",
+      "estCostUsd": null,
+      "activeS": 5400.0,
+      "exitStatus": "safety_cap"
+    }
+  ],
+  "runs": [
+    {
+      "model": "claude-opus-5-5-medium",
+      "target": "california",
+      "status": "pass",
+      "display": "runs/claude-opus-5-5-medium/california/final.webp",
+      "raw": "runs/claude-opus-5-5-medium/california/raw.webp",
+      "intermediates": [
+        "runs/claude-opus-5-5-medium/california/i/0.webp",
+        "runs/claude-opus-5-5-medium/california/i/1.webp"
+      ],
+      "notes": "Calibrated with flats, stacked H and O, then mapped to **HOO**.",
+      "width": 1600,
+      "height": 852
+    },
+    {
+      "model": "gpt-6-2-sol-medium",
+      "target": "california",
+      "status": "pass",
+      "display": "runs/gpt-6-2-sol-medium/california/final.webp",
+      "raw": "runs/gpt-6-2-sol-medium/california/raw.webp",
+      "intermediates": ["runs/gpt-6-2-sol-medium/california/i/0.webp"],
+      "notes": "SHO palette with a gentle arcsinh stretch.",
+      "width": 1600,
+      "height": 900
+    },
+    {
+      "model": "kimi-k3-1-pro-medium",
+      "target": "california",
+      "status": "fail",
+      "display": "runs/kimi-k3-1-pro-medium/california/final.webp",
+      "raw": "runs/kimi-k3-1-pro-medium/california/raw.webp",
+      "intermediates": [],
+      "notes": "",
+      "width": 1600,
+      "height": 1067
+    },
+    {
+      "model": "claude-opus-5-5-medium",
+      "target": "eagle",
+      "status": "pass",
+      "display": "runs/claude-opus-5-5-medium/eagle/final.webp",
+      "raw": "runs/claude-opus-5-5-medium/eagle/raw.webp",
+      "intermediates": ["runs/claude-opus-5-5-medium/eagle/i/0.webp"],
+      "notes": "LRGB combine, star reduction skipped.",
+      "width": 1600,
+      "height": 945
+    },
+    {
+      "model": "gpt-6-2-sol-medium",
+      "target": "eagle",
+      "status": "review",
+      "display": "runs/gpt-6-2-sol-medium/eagle/final.webp",
+      "raw": "runs/gpt-6-2-sol-medium/eagle/raw.webp",
+      "intermediates": [],
+      "notes": "Cropped tighter than the reference frame.",
+      "width": 1600,
+      "height": 1200
+    },
+    {
+      "model": "kimi-k3-1-pro-medium",
+      "target": "eagle",
+      "status": "missing",
+      "display": "",
+      "raw": "",
+      "intermediates": [],
+      "notes": "",
+      "width": 0,
+      "height": 0
+    }
+  ],
+  "instructionMd": "# Task\n\nProcess the raw frames for each target into a finished astrophoto.\n",
+  "transcripts": {
+    "claude-opus-5-5-medium": "runs/claude-opus-5-5-medium/transcript.json",
+    "gpt-6-2-sol-medium": "runs/gpt-6-2-sol-medium/transcript.json",
+    "kimi-k3-1-pro-medium": "runs/kimi-k3-1-pro-medium/transcript.json"
+  }
+}
