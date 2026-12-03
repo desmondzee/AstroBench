@@ -1,12 +1,23 @@
 """CLI subcommands for astrobench.runner. Add subparsers here; each sets func=<callable(args) -> int>.
 
 `astrobench runner run --model <slug>`: fresh workspace -> container -> Devin loop -> collect into
-agent_eval/<slug>/. An infrastructure failure (e.g. auth) is retried once in a brand-new workspace.
+agent_eval/<slug>/. An infrastructure failure (auth, dead container) is retried once in a brand-new
+workspace; the first workspace is left on disk and listed in run.json `previous_attempts`.
+
+`astrobench runner collect --model <slug> --workspace <path>`: re-collect an existing workspace.
+
+Run long jobs inside tmux on the Docker host (see agent_eval/runner/RUNNING.md). SIGTERM and SIGHUP are
+turned into SystemExit so the container is always removed.
 """
 import argparse
+import json
+import re
+import signal
 import subprocess
 import sys
+import threading
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,9 +26,13 @@ from astrobench.runner.collect import TRANSCRIPT_REL, collect, parse_dataset
 from astrobench.runner.devin import EXPORT_PATH, load_models
 from astrobench.runner.docker import DEFAULT_IMAGE, exec_cmd, start_container_cmd, stop_container_cmd
 from astrobench.runner.docker_executor import DockerExecutor, devin_version
-from astrobench.runner.loop import run_model
-from astrobench.runner.usage import Usage, parse_usage
+from astrobench.runner.loop import Attempt, RunResult, run_model
+from astrobench.runner.outputs import check_outputs
+from astrobench.runner.usage import load_usage
 from astrobench.runner.workspace import check_free_space, make_workspace, render_instruction
+
+_HANDLED_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+FAILED_EXIT_STATUSES = ("infra_error", "rate_limit_exhausted")
 
 
 @dataclass(frozen=True)
@@ -60,14 +75,75 @@ def _err(msg: str) -> int:
     return 2
 
 
+def _raise_on_signal(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+@contextmanager
+def _signals_raise():
+    """While active, SIGTERM/SIGHUP raise SystemExit (so `finally` blocks run) instead of killing us."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    old = {s: signal.signal(s, _raise_on_signal) for s in _HANDLED_SIGNALS}
+    try:
+        yield
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
+def _remove_container(container: str) -> None:
+    """Remove the container; a second SIGTERM/SIGHUP during cleanup must not interrupt it."""
+    if threading.current_thread() is not threading.main_thread():
+        _docker(stop_container_cmd(container), check=False)
+        return
+    old = {s: signal.signal(s, signal.SIG_IGN) for s in _HANDLED_SIGNALS}
+    try:
+        _docker(stop_container_cmd(container), check=False)
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
+def _load_model(agent_eval: Path, slug: str):
+    """(model, None) or (None, error message)."""
+    try:
+        models = load_models(agent_eval / "models.toml")
+    except ValueError as e:
+        return None, str(e)
+    if slug not in models:
+        return None, f"unknown model {slug!r}; known: {', '.join(sorted(models))}"
+    return models[slug], None
+
+
+def _check_dest(dest: Path, overwrite: bool) -> str | None:
+    if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+        return f"{dest} exists and is not a results directory; refusing to touch it"
+    if dest.exists() and not overwrite:
+        return f"{dest} already exists; pass --overwrite to replace it"
+    return None
+
+
+def _attempt_summary(ws: Path, started: datetime, result: RunResult) -> dict:
+    return {
+        "workspace": ws.name,
+        "path": str(ws),
+        "started_at": started.isoformat(),
+        "exit_status": result.exit_status,
+        "active_s": result.active_s,
+        "attempts": [{"action": a.action, "exit_code": a.exit_code, "kind": a.kind,
+                      "elapsed_s": a.elapsed_s, "timed_out": a.timed_out} for a in result.attempts],
+    }
+
+
 def run_command(args: argparse.Namespace) -> int:
     repo = Path(args.repo_root).resolve() if args.repo_root else find_repo_root()
     agent_eval = repo / "agent_eval"
 
-    models = load_models(agent_eval / "models.toml")
-    if args.model not in models:
-        return _err(f"unknown model {args.model!r}; known: {', '.join(sorted(models))}")
-    model = models[args.model]
+    model, err = _load_model(agent_eval, args.model)
+    if err:
+        return _err(err)
 
     targets_toml = repo / "data" / "targets.toml"
     if not targets_toml.is_file():
@@ -82,8 +158,8 @@ def run_command(args: argparse.Namespace) -> int:
     slugs = [t.slug for t in targets]
 
     dest = agent_eval / model.slug
-    if dest.exists() and not args.overwrite:
-        return _err(f"{dest} already exists; pass --overwrite to replace it")
+    if err := _check_dest(dest, args.overwrite):
+        return _err(err)
 
     data_md_path = agent_eval / "data.rendered.md"
     if not data_md_path.is_file():
@@ -96,42 +172,115 @@ def run_command(args: argparse.Namespace) -> int:
     check_free_space(runs_root)
 
     cap_s = args.cap_hours * 3600
-    infra_retries = 0
+    previous_attempts: list[dict] = []
     for attempt in range(2):
         started = _now()
         ws = make_workspace(runs_root, model.slug, instruction, data_md, started)
         container = f"astrobench-{ws.name}"
-        print(f"[astrobench] workspace {ws}; container {container}", flush=True)
-        try:
-            _docker(start_container_cmd(container, args.image, ws))
-            _docker(exec_cmd(container, ["mkdir", "-p", str(Path(EXPORT_PATH).parent)]))
-            version = _devin_version(container)
-            result = run_model(model, ws, DockerExecutor(container), slugs, safety_cap_s=cap_s)
-        finally:
-            _docker(stop_container_cmd(container), check=False)
+        print(f"[astrobench] workspace {ws}; container {container} "
+              f"(if this process dies, remove it with: docker rm -f {container})", flush=True)
+        version = None
+        with _signals_raise():
+            try:
+                _docker(start_container_cmd(container, args.image, ws))
+                _docker(exec_cmd(container, ["mkdir", "-p", str(Path(EXPORT_PATH).parent)]))
+                version = _devin_version(container)
+                result = run_model(model, ws, DockerExecutor(container), slugs, safety_cap_s=cap_s)
+            finally:
+                _remove_container(container)
+        # Only infrastructure failures are retried; an exhausted rate limit would just fail again.
         if result.exit_status != "infra_error" or attempt == 1:
             break
-        infra_retries = 1
-        print("[astrobench] infrastructure error; retrying once in a fresh workspace", flush=True)
+        previous_attempts.append(_attempt_summary(ws, started, result))
+        print(f"[astrobench] infrastructure error; keeping {ws} and retrying once in a fresh workspace",
+              flush=True)
     ended = _now()
 
-    transcript = ws / TRANSCRIPT_REL
-    usage = parse_usage(transcript) if transcript.is_file() else Usage(0, 0, 0)
+    usage, usage_error = load_usage(ws / TRANSCRIPT_REL)
     meta = {
         "devin_version": version,
         "image": args.image,
         "started_at": started.isoformat(),
         "ended_at": ended.isoformat(),
-        "infra_retries": infra_retries,
+        "infra_retries": len(previous_attempts),
+        "previous_attempts": previous_attempts,
         "dataset": parse_dataset(data_md),
         "safety_cap_s": cap_s,
         "workspace": ws.name,
     }
+    if usage_error:
+        meta["usage_error"] = usage_error
+        print(f"[astrobench] warning: {usage_error}; recording zero usage", file=sys.stderr, flush=True)
     out = collect(ws, agent_eval, model, result, usage, meta, overwrite=args.overwrite)
-    summary = ", ".join(f"{s}={o.status}" for s, o in result.outputs.items())
+    targets_json = json.loads((out / "run.json").read_text())["targets"]
+    summary = ", ".join(f"{s}={o['status']}" for s, o in targets_json.items())
     print(f"[astrobench] {result.exit_status}: active {result.active_s:.0f}s, nudges {result.nudges}, "
           f"pauses {len(result.pauses)}; {summary}; results in {out}", flush=True)
-    return 1 if result.exit_status == "infra_error" else 0
+    return 1 if result.exit_status in FAILED_EXIT_STATUSES else 0
+
+
+_INSTRUCTION_TARGET = re.compile(r"^- `([a-z0-9][a-z0-9-]*)` — ", re.MULTILINE)
+# run.json keys that collect() recomputes; everything else is carried over when re-collecting.
+_RECOMPUTED = {"usage", "usage_error", "est_cost_usd", "targets", "workspace", "dataset"}
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def collect_command(args: argparse.Namespace) -> int:
+    """Re-collect an existing workspace into agent_eval/<model>/ (e.g. after a crash during collection)."""
+    repo = Path(args.repo_root).resolve() if args.repo_root else find_repo_root()
+    agent_eval = repo / "agent_eval"
+    model, err = _load_model(agent_eval, args.model)
+    if err:
+        return _err(err)
+    ws = Path(args.workspace).resolve()
+    if not (ws / "output").is_dir():
+        return _err(f"{ws} is not a run workspace (no output/ directory)")
+    dest = agent_eval / model.slug
+    if err := _check_dest(dest, args.overwrite):
+        return _err(err)
+
+    old = _read_json(dest / "run.json")
+    if old is not None and old.get("workspace") != ws.name:
+        old = None  # results of a different run
+    old = old or {}
+    log_text = None
+    if old and (dest / "log" / "stdout.txt").is_file():
+        log_text = (dest / "log" / "stdout.txt").read_text(errors="replace")
+
+    if args.targets:
+        slugs = [s.strip() for s in args.targets.split(",") if s.strip()]
+    elif isinstance(old.get("targets"), dict) and old["targets"]:
+        slugs = list(old["targets"])
+    else:
+        instruction = ws / "instruction.md"
+        slugs = _INSTRUCTION_TARGET.findall(instruction.read_text()) if instruction.is_file() else []
+        if not slugs and (repo / "data" / "targets.toml").is_file():
+            slugs = [t.slug for t in load_target_refs(repo / "data" / "targets.toml")]
+    if not slugs:
+        return _err("could not determine the targets; pass --targets")
+
+    attempts = [Attempt(a["action"], [], a["exit_code"], a["kind"], a["elapsed_s"], a["timed_out"], "", "")
+                for a in old.get("attempts", []) if isinstance(a, dict)]
+    result = RunResult(old.get("exit_status", "recollected"), float(old.get("active_s", 0.0)),
+                       list(old.get("pauses", [])), int(old.get("nudges", 0)), check_outputs(ws, slugs),
+                       attempts)
+    usage, usage_error = load_usage(ws / TRANSCRIPT_REL)
+    data_md = ws / "data.md"
+    meta = {k: v for k, v in old.items() if k not in _RECOMPUTED}
+    meta.update(workspace=ws.name, recollected_at=_now().isoformat(),
+                dataset=parse_dataset(data_md.read_text()) if data_md.is_file() else old.get("dataset"))
+    if usage_error:
+        meta["usage_error"] = usage_error
+    out = collect(ws, agent_eval, model, result, usage, meta, overwrite=args.overwrite, log_text=log_text)
+    print(f"[astrobench] re-collected {ws} into {out} (exit_status {result.exit_status})", flush=True)
+    return 0
 
 
 def register(sub: argparse._SubParsersAction) -> None:
@@ -147,3 +296,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     run.add_argument("--image", default=DEFAULT_IMAGE, help=f"agent image (default {DEFAULT_IMAGE})")
     run.add_argument("--repo-root", help="repo root (default: found from the current directory)")
     run.set_defaults(func=run_command)
+
+    col = cmds.add_parser("collect", help="re-collect an existing run workspace into agent_eval/<model>/")
+    col.add_argument("--model", required=True, help="slug from agent_eval/models.toml")
+    col.add_argument("--workspace", required=True, help="the run workspace (e.g. runs/<model>-<timestamp>)")
+    col.add_argument("--targets", help="comma-separated target slugs (default: from an existing run.json "
+                                       "for this workspace, else the workspace's instruction.md)")
+    col.add_argument("--overwrite", action="store_true", help="replace an existing agent_eval/<model>/")
+    col.add_argument("--repo-root", help="repo root (default: found from the current directory)")
+    col.set_defaults(func=collect_command)

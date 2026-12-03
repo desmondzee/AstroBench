@@ -1,0 +1,28 @@
+# Running a model (on the Docker host)
+
+One-time setup (image + credentials volume) is in `login.md`.
+
+A run takes hours. Start it inside `tmux` on the Docker host so an SSH drop does not end it:
+
+```bash
+tmux new -s ab-<model>            # or: tmux attach -t ab-<model>
+cd ~/AstroBench
+uv run astrobench runner run --model <model-slug> 2>&1 | tee runs/<model-slug>.console.log
+# detach with Ctrl-b d; reattach later with: tmux attach -t ab-<model>
+```
+
+- The runner prints the workspace and the container name first. On SIGTERM/SIGHUP/Ctrl-C it removes the
+  container before exiting; if the process is killed hard (SIGKILL, host reboot), remove it yourself:
+  `docker rm -f astrobench-<workspace-name>` (all of them: `docker ps -aq --filter label=project=astrobench`).
+- Exit status 1 means the run did not produce a model result: `infra_error` (auth failure or the
+  container died, after one automatic retry in a fresh workspace) or `rate_limit_exhausted` (rate-limit
+  pauses ran out; not retried). The failed first workspace stays under `runs/` and is listed in
+  `run.json` `previous_attempts`.
+- If collection fails or you need to redo it, re-collect an existing workspace without re-running the model:
+
+  ```bash
+  uv run astrobench runner collect --model <model-slug> --workspace runs/<model-slug>-<timestamp> --overwrite
+  ```
+
+  Facts from an existing `agent_eval/<model-slug>/run.json` for the same workspace (exit status, timing,
+  attempts) and its `log/stdout.txt` are kept; otherwise `exit_status` is `recollected`.

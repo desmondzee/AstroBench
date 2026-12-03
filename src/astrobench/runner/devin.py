@@ -1,10 +1,22 @@
 """Model registry and Devin CLI command builders (flags confirmed in the Task 1 spike)."""
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 CONTAINER_WORKSPACE = "/workspace"
 EXPORT_PATH = "/workspace/.astrobench/transcript.json"
+
+# Results go to agent_eval/<slug>/, so a slug must be a plain lowercase name and must not collide
+# with the non-model entries there.
+MODEL_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+RESERVED_SLUGS = frozenset({"runner"})
+
+
+def validate_model_slug(slug: str) -> None:
+    if not MODEL_SLUG_RE.match(slug) or slug in RESERVED_SLUGS:
+        raise ValueError(f"invalid model slug {slug!r}: must match {MODEL_SLUG_RE.pattern} "
+                         f"and not be one of {sorted(RESERVED_SLUGS)}")
 
 
 @dataclass(frozen=True)
@@ -20,6 +32,8 @@ class ModelSpec:
 def load_models(path: Path) -> dict[str, ModelSpec]:
     with open(path, "rb") as f:
         doc = tomllib.load(f)
+    for slug in doc.get("models", {}):
+        validate_model_slug(slug)
     return {
         slug: ModelSpec(
             slug=slug,

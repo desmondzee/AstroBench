@@ -66,9 +66,12 @@ def test_make_workspace_contains_only_instruction_data_and_output(tmp_path):
 
 def test_make_workspace_never_reuses_an_existing_dir(tmp_path):
     now = datetime(2026, 12, 2, 23, 0, 0)
-    make_workspace(tmp_path, "m", "I", "D", now)
-    with pytest.raises(FileExistsError):
-        make_workspace(tmp_path, "m", "I", "D", now)
+    a = make_workspace(tmp_path, "m", "I", "D", now)
+    (a / "output" / "keep.txt").write_text("x")
+    b = make_workspace(tmp_path, "m", "I2", "D", now)
+    c = make_workspace(tmp_path, "m", "I3", "D", now)
+    assert [a.name, b.name, c.name] == ["m-20261202-230000", "m-20261202-230000-2", "m-20261202-230000-3"]
+    assert (a / "output" / "keep.txt").exists() and (b / "instruction.md").read_text() == "I2"
 
 
 def test_check_free_space_raises(tmp_path, monkeypatch):

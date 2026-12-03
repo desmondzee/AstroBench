@@ -13,7 +13,7 @@ from astrobench.runner.devin import ModelSpec, initial_cmd, resume_cmd
 from astrobench.runner.outputs import TargetOutput, check_outputs, nudge_text
 
 Kind = Literal["ok", "rate_limited", "auth_error", "container_gone", "crashed"]
-ExitStatus = Literal["complete", "incomplete", "safety_cap", "infra_error", "rate_limit_exhausted"]
+ExitStatus = Literal["complete", "incomplete", "safety_cap", "infra_error", "rate_limit_exhausted", "recollected"]
 
 # Used only to resume after a rate-limit pause when no deliverable is missing.
 CONTINUE_TEXT = "Continue where you left off."

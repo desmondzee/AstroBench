@@ -23,4 +23,6 @@ docker rm -f ab-login
 docker run --rm -v astrobench-devin-creds:/home/agent/.devin-auth:ro astrobench-devin:latest devin auth status
 ```
 
+To run a model, see `RUNNING.md` (run long jobs inside tmux on this host).
+
 Cleanup when the project is done: `docker volume rm astrobench-devin-creds && docker rmi astrobench-devin:latest`.

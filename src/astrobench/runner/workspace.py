@@ -29,11 +29,21 @@ def render_instruction(template: str, targets: Sequence[TargetLike]) -> str:
 
 
 def make_workspace(runs_root: Path, model_slug: str, instruction: str, data_md: str, now: datetime) -> Path:
-    """Create `runs_root/<model_slug>-<YYYYmmdd-HHMMSS>/` with instruction.md, data.md and an empty output/."""
+    """Create `runs_root/<model_slug>-<YYYYmmdd-HHMMSS>/` with instruction.md, data.md and an empty output/.
+
+    An existing workspace is never reused: on a name collision `-2`, `-3`, ... is appended.
+    """
     runs_root = Path(runs_root)
     runs_root.mkdir(parents=True, exist_ok=True)
-    ws = runs_root / f"{model_slug}-{now:%Y%m%d-%H%M%S}"
-    ws.mkdir()  # never reuse a workspace
+    base = f"{model_slug}-{now:%Y%m%d-%H%M%S}"
+    n = 1
+    while True:
+        ws = runs_root / (base if n == 1 else f"{base}-{n}")
+        try:
+            ws.mkdir()
+            break
+        except FileExistsError:
+            n += 1
     (ws / "instruction.md").write_text(instruction)
     (ws / "data.md").write_text(data_md)
     (ws / "output").mkdir()

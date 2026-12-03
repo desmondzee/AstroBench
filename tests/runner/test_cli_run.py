@@ -1,5 +1,7 @@
 import json
+import os
 import shutil
+import signal
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -36,7 +38,7 @@ def repo(tmp_path):
 class Harness:
     """Patches out Docker, the clock, disk checks and run_model; records what happened."""
 
-    def __init__(self, monkeypatch, statuses, png_writer):
+    def __init__(self, monkeypatch, statuses, png_writer, transcript=None):
         self.docker_calls: list[list[str]] = []
         self.workspaces: list[Path] = []
         self.statuses = list(statuses)
@@ -49,6 +51,7 @@ class Harness:
         monkeypatch.setattr(commands, "check_free_space", lambda path, min_free_gb=50: None)
         monkeypatch.setattr(commands, "run_model", self.fake_run_model)
         self.png_writer = png_writer
+        self.transcript = transcript
 
     def fake_run_model(self, model, workspace, executor, slugs, safety_cap_s):
         self.workspaces.append(workspace)
@@ -59,7 +62,7 @@ class Harness:
             for s in slugs:
                 self.png_writer(workspace / "output" / s / "final.png")
         (workspace / ".astrobench").mkdir(exist_ok=True)
-        (workspace / ".astrobench" / "transcript.json").write_text(json.dumps(
+        (workspace / ".astrobench" / "transcript.json").write_text(self.transcript or json.dumps(
             {"schema_version": "ATIF-v1.7", "steps": [{"message": "Logged in as me@example.com"}],
              "final_metrics": {"total_prompt_tokens": 1000, "total_completion_tokens": 10,
                                "total_cached_tokens": 0}}))
@@ -103,6 +106,134 @@ def test_cli_retries_infra_error_once(repo, monkeypatch, png_writer):
     run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
     assert run["infra_retries"] == 1 and run["exit_status"] == "complete"
     assert h.slugs_seen == ["eagle", "ring"]
+
+
+def test_cli_keeps_first_workspace_and_records_it_on_retry(repo, monkeypatch, png_writer):
+    h = Harness(monkeypatch, ["infra_error", "complete"], png_writer)
+    assert _run(repo) == 0
+    run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
+    first = h.workspaces[0]
+    assert first.is_dir()
+    assert run["workspace"] == h.workspaces[1].name
+    assert [p["workspace"] for p in run["previous_attempts"]] == [first.name]
+    assert run["previous_attempts"][0]["path"] == str(first)
+    assert run["previous_attempts"][0]["exit_status"] == "infra_error"
+
+
+def test_cli_does_not_retry_exhausted_rate_limits(repo, monkeypatch, png_writer):
+    h = Harness(monkeypatch, ["rate_limit_exhausted"], png_writer)
+    assert _run(repo) == 1
+    assert len(h.workspaces) == 1
+    run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
+    assert run["exit_status"] == "rate_limit_exhausted" and run["infra_retries"] == 0
+    assert run["previous_attempts"] == []
+
+
+@pytest.mark.parametrize("transcript", ['{"steps": [', "[]", '{"final_metrics": {"total_prompt_tokens": "x"}}'])
+def test_cli_collects_even_if_usage_is_unparseable(repo, monkeypatch, png_writer, transcript):
+    Harness(monkeypatch, ["complete"], png_writer, transcript=transcript)
+    assert _run(repo) == 0
+    run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
+    assert run["usage"]["input_tokens"] == 0 and run["usage_error"]
+    assert run["targets"]["ring"]["status"] == "ok"
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+def test_cli_removes_container_on_sigterm_and_sighup(repo, monkeypatch, png_writer, sig):
+    h = Harness(monkeypatch, [], png_writer)
+    before = signal.getsignal(sig)
+
+    def killed(*a, **k):
+        os.kill(os.getpid(), sig)
+        raise AssertionError("signal handler did not raise")
+
+    monkeypatch.setattr(commands, "run_model", killed)
+    with pytest.raises(SystemExit):
+        _run(repo)
+    assert len(h.removed()) == 1
+    assert signal.getsignal(sig) == before
+
+
+def test_cli_prints_container_name_and_cleanup_hint(repo, monkeypatch, png_writer, capsys):
+    h = Harness(monkeypatch, ["complete"], png_writer)
+    _run(repo)
+    name = h.started()[0][h.started()[0].index("--name") + 1]
+    assert f"docker rm -f {name}" in capsys.readouterr().out
+
+
+def test_cli_refuses_reserved_and_invalid_model_slugs(repo, monkeypatch, png_writer):
+    h = Harness(monkeypatch, ["complete"], png_writer)
+    (repo / "agent_eval" / "models.toml").write_text(
+        '[models.runner]\ndevin_model = "x"\nprice_in_per_mtok = 0\nprice_cached_per_mtok = 0\n'
+        'price_out_per_mtok = 0\n')
+    assert main(["runner", "run", "--model", "runner", "--repo-root", str(repo), "--overwrite"]) == 2
+    assert h.docker_calls == []
+
+
+def test_cli_overwrite_refuses_a_file_in_place_of_the_result_dir(repo, monkeypatch, png_writer):
+    h = Harness(monkeypatch, ["complete"], png_writer)
+    (repo / "agent_eval" / "swe-2-1-medium").write_text("not a result dir")
+    assert _run(repo, "--overwrite") == 2
+    assert h.docker_calls == [] and (repo / "agent_eval" / "swe-2-1-medium").is_file()
+
+
+def _collect(repo, ws, *extra):
+    return main(["runner", "collect", "--model", "swe-2-1-medium", "--workspace", str(ws),
+                 "--repo-root", str(repo), *extra])
+
+
+def _workspace(repo, png_writer, name="swe-2-1-medium-20261202-230000"):
+    ws = repo / "runs" / name
+    (ws / "output").mkdir(parents=True)
+    (ws / "instruction.md").write_text("# T\n- `ring` — Ring Nebula (M57)\n")
+    (ws / "data.md").write_text(DATA_MD)
+    png_writer(ws / "output" / "ring" / "final.png")
+    (ws / ".astrobench").mkdir()
+    (ws / ".astrobench" / "transcript.json").write_text('{"final_metrics": {"total_prompt_tokens": 7}}')
+    return ws
+
+
+def test_cli_collect_recollects_a_workspace(repo, png_writer):
+    ws = _workspace(repo, png_writer)
+    assert _collect(repo, ws) == 0
+    run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
+    assert run["exit_status"] == "recollected" and run["workspace"] == ws.name
+    assert run["targets"] == {"ring": {"status": "ok", "detail": "16-bit RGB 4x3", "skipped_intermediates": []}}
+    assert run["usage"]["input_tokens"] == 7
+    assert run["dataset"] == {"repo": "akoniti/astrobench", "revision": "rev42"}
+    assert (repo / "agent_eval" / "swe-2-1-medium" / "ring" / "final.png").is_file()
+
+
+def test_cli_collect_keeps_run_facts_from_existing_run_json(repo, monkeypatch, png_writer):
+    h = Harness(monkeypatch, ["complete"], png_writer, transcript="{broken")
+    assert _run(repo, "--targets", "ring") == 0
+    dest = repo / "agent_eval" / "swe-2-1-medium"
+    before = json.loads((dest / "run.json").read_text())
+    log_before = (dest / "log" / "stdout.txt").read_text()
+    ws = h.workspaces[0]
+    (ws / ".astrobench" / "transcript.json").write_text('{"final_metrics": {"total_prompt_tokens": 9}}')
+
+    assert _collect(repo, ws) == 2  # result exists; needs --overwrite
+    assert _collect(repo, ws, "--overwrite") == 0
+    run = json.loads((dest / "run.json").read_text())
+    assert run["exit_status"] == "complete" and run["usage"]["input_tokens"] == 9 and "usage_error" not in run
+    for key in ("started_at", "ended_at", "devin_version", "active_s", "nudges", "attempts", "infra_retries"):
+        assert run[key] == before[key], key
+    assert list(run["targets"]) == ["ring"]
+    assert (dest / "log" / "stdout.txt").read_text() == log_before
+
+
+def test_cli_collect_ignores_run_json_of_another_workspace(repo, monkeypatch, png_writer):
+    Harness(monkeypatch, ["complete"], png_writer)
+    assert _run(repo, "--targets", "ring") == 0
+    ws = _workspace(repo, png_writer, name="swe-2-1-medium-other")
+    assert _collect(repo, ws, "--overwrite") == 0
+    run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
+    assert run["exit_status"] == "recollected" and run["workspace"] == "swe-2-1-medium-other"
+
+
+def test_cli_collect_requires_existing_workspace(repo, tmp_path):
+    assert _collect(repo, tmp_path / "nope") == 2
 
 
 def test_cli_gives_up_after_second_infra_error(repo, monkeypatch, png_writer):

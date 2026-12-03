@@ -15,14 +15,30 @@ class Usage:
 
 
 def parse_usage(export_path: Path) -> Usage:
+    """Raises OSError / ValueError (incl. json.JSONDecodeError) / TypeError on an unusable export."""
     doc = json.loads(Path(export_path).read_text())
+    if not isinstance(doc, dict):
+        raise ValueError(f"export is a JSON {type(doc).__name__}, not an object")
     m = doc.get("final_metrics") or {}
+    if not isinstance(m, dict):
+        raise ValueError("final_metrics is not an object")
     return Usage(
         input_tokens=int(m.get("total_prompt_tokens") or 0),
         output_tokens=int(m.get("total_completion_tokens") or 0),
         cached_tokens=int(m.get("total_cached_tokens") or 0),
         credits=None,
     )
+
+
+def load_usage(export_path: Path) -> tuple[Usage, str | None]:
+    """Like parse_usage, but never raises: a missing, half-written or malformed export gives zero
+    usage plus a description of the problem (recorded as run.json `usage_error`)."""
+    try:
+        return parse_usage(export_path), None
+    except FileNotFoundError:
+        return Usage(0, 0, 0), f"transcript export not found: {Path(export_path).name}"
+    except (OSError, ValueError, TypeError) as e:
+        return Usage(0, 0, 0), f"unreadable transcript export: {type(e).__name__}: {e}"
 
 
 def estimate_cost(usage: Usage, model: ModelSpec) -> float:

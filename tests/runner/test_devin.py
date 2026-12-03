@@ -2,6 +2,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from astrobench.runner.devin import EXPORT_PATH, ModelSpec, initial_cmd, load_models, resume_cmd
 from astrobench.runner.outputs import nudge_text
 
@@ -33,7 +35,8 @@ def test_resume_cmd_continues_session_with_nudge():
 
 
 def test_resume_cmd_carries_nudge_verbatim():
-    assert "Still missing:\noutput/m82/final.png" in " ".join(resume_cmd(SPEC, nudge_text([("output/m82/final.png", None)])))
+    nudge = nudge_text([("output/m82/final.png", None)])
+    assert "Still missing:\noutput/m82/final.png" in " ".join(resume_cmd(SPEC, nudge))
 
 
 def test_load_models_reads_toml(tmp_path):
@@ -75,3 +78,12 @@ def test_load_models_reads_repo_registry():
     assert (opus.price_in_per_mtok, opus.price_cached_per_mtok, opus.price_out_per_mtok) == (4, 0.2, 20)
     swe = models["swe-2-1-medium"]
     assert (swe.price_in_per_mtok, swe.price_cached_per_mtok, swe.price_out_per_mtok) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("slug", ["runner", "Bad_Slug", "-x", "instruction.md", "a/b", ".."])
+def test_load_models_rejects_reserved_or_invalid_slugs(tmp_path, slug):
+    p = tmp_path / "models.toml"
+    p.write_text(f'[models."{slug}"]\ndevin_model = "a"\nprice_in_per_mtok = 4\n'
+                 'price_cached_per_mtok = 0.2\nprice_out_per_mtok = 20\n')
+    with pytest.raises(ValueError, match="model slug"):
+        load_models(p)
