@@ -1,5 +1,6 @@
--- AstroBench voting site schema. Idempotent: safe to apply on every deploy.
-
+// AstroBench voting site schema. Idempotent: safe to apply on every deploy.
+// Kept as a TS constant (not a .sql file) so it bundles with the app and runs from plain Node scripts.
+export const SCHEMA_SQL = `
 create table if not exists sessions (
   id          uuid primary key,
   created_at  timestamptz not null default now(),
@@ -24,7 +25,10 @@ create table if not exists votes (
   primary key (session_id, idx)
 );
 
+create index if not exists votes_ip_hash_voted_at on votes (ip_hash, voted_at);
+
 create table if not exists ratings (
   computed_at timestamptz not null default now(),
   payload     jsonb not null
 );
+`;
