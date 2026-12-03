@@ -28,6 +28,13 @@ price_in_per_mtok = 4.0
 price_cached_per_mtok = 0.2
 price_out_per_mtok = 20.0
 
+[models.kimi-k3-1-pro-medium]
+devin_model = "kimi-k3-1-pro-medium"
+extra_args = []
+price_in_per_mtok = 2.0
+price_cached_per_mtok = 0.2
+price_out_per_mtok = 10.0
+
 # --- Smoke testing only (cheap, fast; not a benchmark entry) ---
 
 [models.swe-2-1-medium]
