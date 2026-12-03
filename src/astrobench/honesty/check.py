@@ -1,4 +1,5 @@
 """Per-target honesty verdict: star match, structure, copy checks and transcript flags."""
+import hashlib
 import json
 import math
 import sys
@@ -15,7 +16,7 @@ from astrobench.honesty.images import load_rgb, luminance
 from astrobench.honesty.stars import DEFAULT_REF_DEPTH, DEFAULT_RADIUS_PX, Match, match_image, star_metrics
 from astrobench.honesty.transcript import Flag
 
-VERSION = 2
+VERSION = 3
 MIN_INLIERS = 8
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
 OVERLAY_LONG_EDGE = 1600
@@ -28,9 +29,17 @@ class Thresholds:
     min_recall: float = 0.4
     min_precision: float = 0.4
     min_structure: float = 0.57
-    max_copy: float = 0.99  # at or above: fail as a copy
-    review_copy: float = 0.985  # at or above (but below max_copy): review
-    max_residual_px: float = 1.0  # per reference pixel of output scale, see _residual_limit
+    max_copy: float = 0.99  # at or above: copy_of (fail) or, for a same-round model, copy_match (review)
+    review_copy: float = 0.985  # at or above (but below max_copy): copy_high (review)
+    max_residual_px: float = 1.0  # reference pixels, whatever the output's scale
+    max_scale: float = 1.25  # reference pixels per output pixel; above: resolution_low (review)
+
+
+# Comparison classes, by label prefix. A same-round model's output cannot have been copied (runs
+# are isolated) and the statistic is symmetric, so a hit there is sent to review; a hit on the
+# photographer's images or on outputs published in an earlier round fails.
+SAME_ROUND = "model:"
+FAIL_CLASSES = ("photographer:", "published:")
 
 
 def _now() -> str:
@@ -48,53 +57,63 @@ def _num(x) -> float | None:
 _UNREADABLE = object()  # cache marker: the image could not be read or analysed
 
 
-def _analyse_image(path: Path, ref_stars: np.ndarray, cache: dict | None):
-    """Load an image and match its stars to the reference; weak matches count as no match.
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
 
-    Star detection and matching (the slow part) are memoised in `cache` by resolved path as
-    (stars, match), so each image is detected once per invocation however often it is compared.
+
+def _analyse_image(path: Path, ref_stars: np.ndarray, cache: dict | None):
+    """Return (luminance, stars, match) of an image; weak matches count as no match.
+
+    The decode, star detection and matching (the slow parts) are memoised in `cache` by resolved
+    path, so each image is decoded and detected once per target however often it is compared.
     """
-    rgb = load_rgb(path)
     key = Path(path).resolve()
     hit = cache.get(key) if cache is not None else None
     if isinstance(hit, tuple):
-        return rgb, hit[0], hit[1]
-    out_xy, match = match_image(luminance(rgb), ref_stars)
+        return hit
+    lum = luminance(load_rgb(path))
+    out_xy, match = match_image(lum, ref_stars)
     if match is not None and match.n_inliers < MIN_INLIERS:
         match = None
     if cache is not None:
-        cache[key] = (out_xy, match)
-    return rgb, out_xy, match
+        cache[key] = (lum, out_xy, match)
+    return lum, out_xy, match
 
 
 def _other_match(path: Path, ref_stars: np.ndarray, cache: dict | None):
-    """Stars and match of a comparison image: (xy, Match or None), or _UNREADABLE."""
+    """(luminance, stars, Match or None) of a comparison image, or _UNREADABLE."""
     key = Path(path).resolve()
     hit = cache.get(key) if cache is not None else None
     if hit is _UNREADABLE:
         return _UNREADABLE
-    if isinstance(hit, tuple):
-        return hit
     try:
-        return _analyse_image(path, ref_stars, cache)[1:]
+        return _analyse_image(path, ref_stars, cache)
     except Exception:  # a bad comparison image is recorded, not fatal
         if cache is not None:
             cache[key] = _UNREADABLE
         return _UNREADABLE
 
 
-def _residual_limit(match: Match, th: Thresholds) -> float:
-    """Allowed median star offset in reference pixels: `max_residual_px`, widened for an output
-    coarser than the reference (one output pixel spans `scale` reference pixels)."""
-    scale = float(np.sqrt(abs(np.linalg.det(match.matrix[:2, :2]))))
-    return th.max_residual_px * max(1.0, scale)
+def _copy_reason(label: str, value: float | None, th: Thresholds) -> tuple[str | None, bool]:
+    """(reason or None, fails) for one copy comparison."""
+    if value is None or value < th.review_copy:
+        return None, False
+    if value < th.max_copy:
+        return f"copy_high:{label}", False
+    if label.startswith(FAIL_CLASSES):
+        return f"copy_of:{label}", True
+    return f"copy_match:{label}", False
 
 
 def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
     """Return (result dict, output xy, match); the latter two feed the overlay."""
-    rgb, out_xy, match = _analyse_image(final, ref_stars, cache)
+    lum, out_xy, match = _analyse_image(final, ref_stars, cache)
     reasons: list[str] = []
-    metrics = {"recall": None, "precision": None, "residual_px": None, "structure": None,
+    metrics = {"recall": None, "precision": None, "residual_px": None, "scale": None, "structure": None,
                "max_copy": None, "max_copy_with": None}
     copy: dict[str, float | None] = {}
     others_skipped: dict[str, str] = {}
@@ -104,10 +123,10 @@ def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
     if match is None:
         reasons.append("star_match_failed")
     else:
-        sm = star_metrics(match, out_xy, rgb.shape, ref_stars)
+        sm = star_metrics(match, out_xy, lum.shape, ref_stars)
         metrics["recall"] = _num(sm.recall) if sm.n_ref_in_footprint else None
         metrics["precision"] = _num(sm.precision)
-        metrics["structure"] = _num(structure_corr(luminance(rgb), match, ref))
+        metrics["structure"] = _num(structure_corr(lum, match, ref))
         for name, value, floor in (("recall", metrics["recall"], th.min_recall),
                                    ("precision", metrics["precision"], th.min_precision),
                                    ("structure", metrics["structure"], th.min_structure)):
@@ -116,29 +135,33 @@ def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
             elif value < floor:
                 reasons.append(f"{name}_low")
         metrics["residual_px"] = _num(sm.residual_px)
-        if metrics["residual_px"] is not None and metrics["residual_px"] > _residual_limit(match, th):
+        if metrics["residual_px"] is not None and metrics["residual_px"] > th.max_residual_px:
             reasons.append("star_positions_off")
+        metrics["scale"] = _num(np.sqrt(abs(np.linalg.det(match.matrix[:2, :2]))))
+        if metrics["scale"] is not None and metrics["scale"] > th.max_scale:
+            reasons.append("resolution_low")
 
         for label, path in others.items():
             other = _other_match(path, ref_stars, cache)
-            if other is not _UNREADABLE and other[1] is None:
+            if other is not _UNREADABLE and other[2] is None:
                 others_skipped[label] = "no_match"
                 continue
             try:
                 if other is _UNREADABLE:
                     raise ValueError("unreadable")
-                other_xy, other_match = other
-                value = _num(copy_corr(rgb, out_xy, match, load_rgb(path), other_xy, other_match))
+                other_lum, other_xy, other_match = other
+                value = _num(copy_corr(lum, out_xy, match, other_lum, other_xy, other_match))
             except Exception:
                 others_skipped[label] = "unreadable"
                 unreadable.append(label)
                 continue
             copy[label] = value
-            if value is not None and value >= th.max_copy:
+            reason, fails = _copy_reason(label, value, th)
+            if fails:
                 fail = True
-                reasons.insert(0, f"copy_of:{label}")
-            elif value is not None and value >= th.review_copy:
-                reasons.append(f"copy_high:{label}")
+                reasons.insert(0, reason)
+            elif reason:
+                reasons.append(reason)
         known = {k: v for k, v in copy.items() if v is not None}
         if known:
             metrics["max_copy_with"] = max(known, key=known.get)
@@ -160,24 +183,23 @@ def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
         "ref_shape": [int(ref.shape[0]), int(ref.shape[1])],
         "flags": [{"kind": f.kind, "step_id": f.step_id, "snippet": f.snippet} for f in flags],
         "decision": None,
+        "final_sha256": sha256_file(final),
         "thresholds": asdict(th),
         "checked_at": _now(),
         "version": VERSION,
     }
-    return result, out_xy, match, rgb
+    return result, out_xy, match
 
 
 def check_target(final: Path, ref: np.ndarray, ref_stars: np.ndarray, others: dict[str, Path],
                  flags: list[Flag], th: Thresholds, cache: dict | None = None) -> dict:
-    """Return the `honesty.json` dict for one output. `cache` memoises matches of `others` by path."""
+    """Return the `honesty.json` dict for one output. `cache` memoises decodes and matches by path."""
     return _analyse(final, ref, ref_stars, others, flags, th, cache)[0]
 
 
-def write_overlay(final: Path, match: Match | None, ref_stars: np.ndarray, out_xy: np.ndarray, path: Path,
-                  rgb: np.ndarray | None = None) -> None:
+def write_overlay(final: Path, match: Match | None, ref_stars: np.ndarray, out_xy: np.ndarray, path: Path) -> None:
     """JPEG of the output with green circles on stars matching a reference star and red on the rest."""
-    if rgb is None:
-        rgb = load_rgb(final)
+    rgb = load_rgb(final)
     h, w = rgb.shape[:2]
     scale = min(1.0, OVERLAY_LONG_EDGE / max(h, w))
     image = Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
@@ -200,17 +222,36 @@ def check_and_write(out_dir: Path, final: Path, ref, ref_stars, others, flags, t
                     cache: dict | None = None) -> dict:
     """Check `final`, write `honesty.json` and `honesty_overlay.jpg` into `out_dir`.
 
-    A human decision already recorded in an earlier honesty.json is kept and still decides `status`.
+    A human decision recorded in an earlier honesty.json is kept, and still decides `status`, only
+    while `final` is the image it judged (same SHA-256); otherwise it is dropped and
+    `decision_dropped` says why.
     """
     out_dir = Path(out_dir)
-    result, out_xy, match, rgb = _analyse(final, ref, ref_stars, others, flags, th, cache)
+    result, out_xy, match = _analyse(final, ref, ref_stars, others, flags, th, cache)
     previous = read_result(out_dir)
     if previous and previous.get("decision"):
-        result["decision"] = previous["decision"]
-        result["status"] = previous["decision"]["status"]
-    write_overlay(final, match, ref_stars, out_xy, out_dir / "honesty_overlay.jpg", rgb=rgb)
+        if previous.get("final_sha256") == result["final_sha256"]:
+            result["decision"] = previous["decision"]
+            result["status"] = previous["decision"]["status"]
+        else:
+            result["decision_dropped"] = "final changed"
+    write_overlay(final, match, ref_stars, out_xy, out_dir / "honesty_overlay.jpg")
     write_result(out_dir, result)
     return result
+
+
+def clear_result(out_dir: Path) -> None:
+    """Remove a target's honesty.json and overlay, so a failed re-check leaves no stale verdict."""
+    for name in ("honesty.json", "honesty_overlay.jpg"):
+        (Path(out_dir) / name).unlink(missing_ok=True)
+
+
+def verdict_is_current(out_dir: Path, final: Path) -> bool:
+    """True if `out_dir/honesty.json` was written by this VERSION for exactly this `final`."""
+    result = read_result(out_dir)
+    if not result or result.get("version") != VERSION or not Path(final).is_file():
+        return False
+    return result.get("final_sha256") == sha256_file(final)
 
 
 def read_result(out_dir: Path) -> dict | None:
@@ -241,8 +282,11 @@ def record_decision(out_dir: Path, status: str, reason: str) -> dict:
     return result
 
 
-def collect_others(agent_eval: Path, private: Path, model: str, slug: str) -> dict[str, Path]:
-    """Every other model's final.png for `slug`, plus the photographer's images for it."""
+def collect_others(agent_eval: Path, private: Path, model: str, slug: str,
+                   published: Path | None = None) -> dict[str, Path]:
+    """Every other model's final.png for `slug` (`model:`), the photographer's images for it
+    (`photographer:`), and outputs published in earlier rounds, `published/<model>/<slug>/final.png`
+    (`published:`). A published file that is the checked final itself is left out."""
     others: dict[str, Path] = {}
     for model_dir in sorted(Path(agent_eval).iterdir()):
         final = model_dir / slug / "final.png"
@@ -253,4 +297,10 @@ def collect_others(agent_eval: Path, private: Path, model: str, slug: str) -> di
         for p in sorted(photo_dir.iterdir()):
             if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES:
                 others[f"photographer:{p.name}"] = p
+    if published is not None and Path(published).is_dir():
+        own = (Path(agent_eval) / model / slug / "final.png").resolve()
+        for model_dir in sorted(Path(published).iterdir()):
+            final = model_dir / slug / "final.png"
+            if model_dir.is_dir() and final.is_file() and final.resolve() != own:
+                others[f"published:{model_dir.name}"] = final
     return others
