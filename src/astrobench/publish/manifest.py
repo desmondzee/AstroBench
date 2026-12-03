@@ -47,13 +47,14 @@ from astrobench.publish.derive import (
     write_derivative,
     write_webp,
 )
-from astrobench.publish.scrub import Scrubber, load_exact_secrets
+from astrobench.publish.scrub import Scrubber, clean, cut_safely, load_exact_secrets
 from astrobench.runner.collect import INTERMEDIATE_SUFFIXES
 from astrobench.runner.workspace import render_instruction
 from astrobench.targets import load_targets
 
 TEXT_CAP = 2000
 MAX_NOTES_CHARS = 100_000
+NOTES_READ_MARGIN = 65_536  # read past the cap so the exact pass sees a secret that straddles it
 HONESTY_STATUSES = ("pass", "review", "fail")
 MIN_SALT_LENGTH = 32
 MIN_SALT_DISTINCT = 16
@@ -80,19 +81,18 @@ ROLES = ("user", "agent")  # published as is; any other non-system source become
 
 
 def _content_text(content, scrub: Scrubber) -> str:
-    """ATIF message/observation content as display text: a string, or typed parts. Structured parts are
-    scrubbed as data before they are serialised; the joined text is scrubbed again as a string."""
+    """ATIF message/observation content as scrubbed display text: a string, or typed parts. Each part is
+    scrubbed on its own (structured parts as data, before they are serialised), so a JSON string part is
+    still parsed whole; the caller caps the joined text."""
     if content is None:
         return ""
-    if isinstance(content, str):
-        return content
     parts = content if isinstance(content, list) else [content]
     texts = []
     for part in parts:
         if isinstance(part, str):
-            texts.append(part)
+            texts.append(scrub.string(part))
         elif isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
-            texts.append(part["text"])
+            texts.append(scrub.string(part["text"]))
         elif isinstance(part, dict) and "image" in str(part.get("type", "")):
             texts.append("[image]")
         else:
@@ -132,12 +132,12 @@ def reduce_transcript(atif, scrubber: Scrubber | None = None) -> list[dict]:
             else:
                 tools.append({"name": "tool", "args": scrub.value(call)})
         steps.append({"role": source if source in ROLES else "other",
-                      "text": scrub.string(_content_text(step.get("message"), scrub)), "tools": tools})
+                      "text": scrub.capped(_content_text(step.get("message"), scrub)), "tools": tools})
         results = _as_list(_as_dict(step.get("observation")).get("results"))
         texts = [_content_text(r.get("content") if isinstance(r, dict) else r, scrub) for r in results]
         output = "\n\n".join(t for t in texts if t)
         if output:
-            steps.append({"role": "tool", "text": scrub.string(output), "tools": []})
+            steps.append({"role": "tool", "text": scrub.capped(output), "tools": []})
     return steps
 
 
@@ -147,7 +147,7 @@ def _read_json(path: Path) -> dict | None:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8", errors="replace"))
     except ValueError as e:
         raise ValueError(f"cannot read {path}: {e}") from e
 
@@ -361,9 +361,11 @@ def _read_notes(path: Path, scrubber: Scrubber) -> str:
     if not path.is_file():
         return ""
     with open(path, encoding="utf-8", errors="replace") as f:
-        text = f.read(MAX_NOTES_CHARS + 1)
+        text = f.read(MAX_NOTES_CHARS + NOTES_READ_MARGIN)
     if len(text) > MAX_NOTES_CHARS:
-        text = text[:MAX_NOTES_CHARS] + "\n\n*[notes truncated]*"
+        # Literal secrets are replaced on more than is kept, so one that straddles the cut goes whole; the
+        # cut drops the line or token at the limit, and the pattern scrub then sees no partial secret.
+        text = cut_safely(scrubber.exact_pass(clean(text)), MAX_NOTES_CHARS, "\n\n*[notes truncated]*")
     return scrubber.string(text)
 
 
@@ -448,7 +450,7 @@ def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(text)
+        tmp.write_bytes(clean(text).encode("utf-8"))  # lone surrogates cannot be written as UTF-8
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -496,7 +498,7 @@ def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt:
             _log(f"{slug}: no log/transcript.json; transcript not published")
             continue
         try:
-            atif = json.loads(source.read_text(errors="replace"))
+            atif = json.loads(source.read_text(encoding="utf-8", errors="replace"))
         except (ValueError, RecursionError) as e:
             _log(f"{slug}: log/transcript.json is not valid JSON ({type(e).__name__}); transcript not published")
             continue

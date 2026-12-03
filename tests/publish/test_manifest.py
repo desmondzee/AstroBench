@@ -521,3 +521,60 @@ def test_unreadable_final_is_bad_format_not_a_crash(world):
     run = _run(manifest, "alpha-medium", "california")
     assert run["status"] == "bad_format"
     assert not any(e["model"] == "alpha-medium" and e["target"] == "california" for e in index.values())
+
+
+# --- fix round 4 -----------------------------------------------------------------------------------------------
+
+def test_lone_surrogates_do_not_break_the_build(world):
+    transcript = world["agent_eval"] / "beta-medium" / "log" / "transcript.json"
+    atif = json.loads(transcript.read_text())
+    atif["steps"].append({"source": "agent", "message": "hi \ud800 there", "tool_calls": [
+        {"function_name": "f\udfff", "arguments": {"\ud83d": "x", "cmd": "mysql -phunter2xx \udc00"}}],
+        "observation": {"results": [{"content": [{"type": "text", "text": "out \ud800"}]}]}})
+    transcript.write_text(json.dumps(atif))  # ensure_ascii: the surrogates are stored as \ud800 escapes
+    run = json.loads((world["agent_eval"] / "beta-medium" / "run.json").read_text())
+    run["exit_status"] = "complete \ud800"
+    (world["agent_eval"] / "beta-medium" / "run.json").write_text(json.dumps(run))
+    (world["agent_eval"] / "beta-medium" / "california" / "notes.md").write_bytes(b"notes \xed\xa0\x80 \xff end")
+    manifest, _ = _build(world)
+    raw = (world["out_media"] / "runs/beta-medium/transcript.json").read_bytes()
+    text = raw.decode("utf-8")  # strict: the file is valid UTF-8
+    assert "hunter2xx" not in text and "hi ? there" in text
+    assert _run(manifest, "beta-medium", "california")["notes"].endswith(" end")
+    (world["out_data"] / "manifest.json").read_bytes().decode("utf-8")
+
+
+def test_write_json_replaces_lone_surrogates(tmp_path):
+    from astrobench.publish.manifest import _write_json
+    from astrobench.publish.scrub import Scrubber
+
+    _write_json(tmp_path / "o.json", {"k\ud800": ["v\udfff"]}, Scrubber())
+    assert json.loads((tmp_path / "o.json").read_bytes().decode("utf-8")) == {"k?": ["v?"]}
+
+
+def test_notes_cut_never_shows_part_of_a_secret(tmp_path):
+    from astrobench.publish.manifest import MAX_NOTES_CHARS, _read_notes
+    from astrobench.publish.scrub import Scrubber
+
+    exact = "correct horse battery staple"  # a literal secret with spaces in it
+    for tail in (exact, "password: hunter2 xx", "http://admin:hunter2xx@host/x"):
+        for offset in (3, 9, 14, 20):
+            path = tmp_path / "notes.md"
+            path.write_text("w " * ((MAX_NOTES_CHARS - offset) // 2) + tail + "\n" + "more " * 1000)
+            out = _read_notes(path, Scrubber([exact]))
+            assert out.endswith("*[notes truncated]*") and len(out) <= MAX_NOTES_CHARS + 30
+            for part in ("horse", "battery", "hunter2", "2 xx"):
+                assert part not in out, (tail, offset)
+
+
+def test_huge_notes_are_capped_before_scrubbing(tmp_path):
+    import time
+
+    from astrobench.publish.manifest import _read_notes
+    from astrobench.publish.scrub import Scrubber
+
+    path = tmp_path / "notes.md"
+    path.write_text("name: x" + " " * 5_000_000 + "\n" + "aB3-" * 1_000_000)
+    start = time.perf_counter()
+    out = _read_notes(path, Scrubber())
+    assert time.perf_counter() - start < 1.0 and out.endswith("*[notes truncated]*")
