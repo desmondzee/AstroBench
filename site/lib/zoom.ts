@@ -41,6 +41,25 @@ export function panBy(view: View, dx: number, dy: number, W: number, H: number):
   return clampView({ scale: view.scale, cx: view.cx - dx / (W * view.scale), cy: view.cy - dy / (H * view.scale) }, view.scale);
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * One step of a two-finger pinch in a `W`×`H` box (points relative to the box): the view pans with
+ * the fingers' midpoint and scales by the change in their distance about the new midpoint, so the
+ * image point under the fingers stays under them.
+ */
+export function pinch(view: View, before: [Point, Point], after: [Point, Point], W: number, H: number, maxScale: number): View {
+  const span = ([a, b]: [Point, Point]) => Math.hypot(a.x - b.x, a.y - b.y);
+  const mid = ([a, b]: [Point, Point]): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const d0 = span(before);
+  if (d0 === 0) return view;
+  const [m0, m1] = [mid(before), mid(after)];
+  return zoomAt(panBy(view, m1.x - m0.x, m1.y - m0.y, W, H), span(after) / d0, m1.x, m1.y, W, H, maxScale);
+}
+
 /** Transform for an image element of `W`×`H` with `transform-origin: center`. */
 export function transformFor(view: View, W: number, H: number): string {
   const tx = (0.5 - view.cx) * W * view.scale;

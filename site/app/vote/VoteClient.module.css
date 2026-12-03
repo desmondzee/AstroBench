@@ -31,6 +31,8 @@
 }
 
 .skip {
+  display: inline-flex;
+  align-items: center;
   min-height: 2.75rem;
   padding: 0 calc(var(--spacing) * 4);
   color: var(--color-secondary);
@@ -60,7 +62,8 @@
   display: none;
 }
 
-.closed {
+/* Closed, loading and error screens: one large line, anchored low like the home hero. */
+.message {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -70,6 +73,10 @@
   padding-bottom: calc(var(--spacing) * 16);
 }
 
+.messageTitle {
+  max-width: var(--measure-heading);
+}
+
 /* Voting: the pair fills the viewport; everything else is small and quiet. */
 
 .stage {
@@ -77,6 +84,11 @@
   flex-direction: column;
   gap: calc(var(--spacing) * 4);
   padding-bottom: calc(var(--spacing) * 4);
+}
+
+/* Focus is parked here between pairs; the ring belongs on the controls, not the whole stage. */
+.stage:focus {
+  outline: none;
 }
 
 .bar {
@@ -162,5 +174,29 @@
 @media (min-width: 48rem) and (hover: hover) {
   .key {
     display: inline;
+  }
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Which words name the images depends on whether they sit side by side or stacked. */
+.sideWide {
+  display: none;
+}
+
+@media (min-width: 48rem) {
+  .sideWide {
+    display: inline;
+  }
+
+  .sideStacked {
+    display: none;
   }
 }

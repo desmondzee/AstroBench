@@ -7,6 +7,10 @@
   padding-top: calc(var(--spacing) * 16);
 }
 
+.reveal:focus {
+  outline: none;
+}
+
 .head {
   display: flex;
   flex-direction: column;

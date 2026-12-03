@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampView, fitContain, FULL_VIEW, panBy, transformFor, zoomAt } from "./zoom";
+import { clampView, fitContain, FULL_VIEW, panBy, pinch, transformFor, zoomAt } from "./zoom";
 
 /** Screen x (relative to the content box) where image point `u` lands, for a W-wide box. */
 const screenX = (u: number, view: { scale: number; cx: number }, W: number) =>
@@ -45,5 +45,26 @@ describe("zoom math", () => {
     expect(transformFor({ scale: 2, cx: 0.25, cy: 0.75 }, 800, 400)).toBe(
       "translate3d(400px, -200px, 0) scale(2)",
     );
+  });
+
+  it("pinches by the ratio of finger distances about their midpoint", () => {
+    const spread = pinch(FULL_VIEW, [{ x: 300, y: 200 }, { x: 500, y: 200 }], [{ x: 200, y: 200 }, { x: 600, y: 200 }], 800, 400, 8);
+    expect(spread).toEqual(zoomAt(FULL_VIEW, 2, 400, 200, 800, 400, 8));
+    expect(spread.scale).toBe(2);
+  });
+
+  it("keeps the image point under the fingers following their midpoint", () => {
+    const W = 800;
+    const view = { scale: 2, cx: 0.5, cy: 0.5 };
+    // Midpoint moves 400 -> 440 while the fingers spread 1.5x: scale 3, image point 0.5 now at x = 440.
+    const next = pinch(view, [{ x: 350, y: 200 }, { x: 450, y: 200 }], [{ x: 365, y: 200 }, { x: 515, y: 200 }], W, 400, 8);
+    expect(next.scale).toBeCloseTo(3);
+    expect(screenX(0.5, next, W)).toBeCloseTo(440);
+    expect(next.cy).toBeCloseTo(0.5);
+  });
+
+  it("ignores a pinch that starts with both fingers on one spot", () => {
+    const view = { scale: 2, cx: 0.4, cy: 0.6 };
+    expect(pinch(view, [{ x: 10, y: 10 }, { x: 10, y: 10 }], [{ x: 0, y: 0 }, { x: 50, y: 50 }], 800, 400, 8)).toBe(view);
   });
 });

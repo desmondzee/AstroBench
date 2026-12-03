@@ -2,7 +2,9 @@
    the choice buttons stay in reach without scrolling. */
 
 .pair {
-  --chrome: 14rem; /* top bar, captions, "can't decide" and gaps */
+  /* Everything on the vote stage that isn't an image: top bar, both pick buttons, "can't decide",
+     the hint and the gaps between them (measured at 375px: about 280px). */
+  --chrome: 18rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: calc(var(--spacing) * 4);
@@ -85,7 +87,7 @@
 
 @media (min-width: 48rem) {
   .pair {
-    --chrome: 12rem;
+    --chrome: 14rem; /* one row of buttons; measured about 218px at 1024-1440px */
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: calc(var(--spacing) * 3);
   }

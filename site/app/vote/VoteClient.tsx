@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import PairViewer from "@/components/PairViewer";
 import Reveal, { type RevealData } from "@/components/Reveal";
 import { mediaUrl } from "@/lib/media";
@@ -9,10 +10,12 @@ import styles from "./VoteClient.module.css";
 
 type Phase =
   | { kind: "ask" }
-  | { kind: "starting" }
+  /** `again`: a follow-up session, so the pool question isn't shown again. */
+  | { kind: "starting"; again: boolean }
+  | { kind: "failed"; message: string }
   | { kind: "closed" }
   | { kind: "voting"; session: SessionPayload; idx: number }
-  | { kind: "revealing"; session: SessionPayload }
+  | { kind: "revealing"; session: SessionPayload; failed: boolean }
   | { kind: "reveal"; session: SessionPayload; reveal: RevealData };
 
 const POOL_ANSWERS: { label: string; pool: Pool }[] = [
@@ -32,45 +35,60 @@ const MESSAGES = {
 const postJson = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-export default function VoteClient({ targetNames }: { targetNames: Record<string, string> }) {
-  const [phase, setPhase] = useState<Phase>({ kind: "ask" });
+/** Full-height screen with one line of large text and optional actions: closed, loading, errors. */
+function Message({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <section className={`${styles.message} container`}>
+      <h1 className={`h2 ${styles.messageTitle}`} aria-live="polite">
+        {title}
+      </h1>
+      {children && <div className={styles.answers}>{children}</div>}
+    </section>
+  );
+}
+
+/**
+ * The voting flow. `open` is false when the vote index can't make a single matchup, in which case
+ * the page only says voting opens soon.
+ */
+export default function VoteClient({ open, targetNames }: { open: boolean; targetNames: Record<string, string> }) {
+  const [phase, setPhase] = useState<Phase>(open ? { kind: "ask" } : { kind: "closed" });
   const [pool, setPool] = useState<Pool>("unknown");
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [readyIdx, setReadyIdx] = useState(-1);
   const shown = useRef(new Set<string>());
+  const stage = useRef<HTMLElement>(null);
 
-  async function start(nextPool: Pool) {
+  async function start(nextPool: Pool, again: boolean) {
     setPool(nextPool);
     setNotice(null);
-    setPhase({ kind: "starting" });
+    setPhase({ kind: "starting", again });
+    window.scrollTo(0, 0);
     try {
       const res = await postJson("/api/session", { pool: nextPool });
       if (!res.ok) {
-        setNotice(res.status === 429 ? MESSAGES.sessionLimit : MESSAGES.start);
-        setPhase({ kind: "ask" });
+        setPhase({ kind: "failed", message: res.status === 429 ? MESSAGES.sessionLimit : MESSAGES.start });
         return;
       }
       const session = (await res.json()) as SessionPayload;
       setReadyIdx(-1);
       setPhase(session.matchups.length === 0 ? { kind: "closed" } : { kind: "voting", session, idx: 0 });
-      window.scrollTo(0, 0);
     } catch {
-      setNotice(MESSAGES.network);
-      setPhase({ kind: "ask" });
+      setPhase({ kind: "failed", message: MESSAGES.network });
     }
   }
 
   async function loadReveal(session: SessionPayload) {
     setNotice(null);
-    setPhase({ kind: "revealing", session });
+    setPhase({ kind: "revealing", session, failed: false });
     try {
       const res = await fetch(`/api/session/${session.id}/reveal`, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
       setPhase({ kind: "reveal", session, reveal: (await res.json()) as RevealData });
       window.scrollTo(0, 0);
     } catch {
-      setNotice(MESSAGES.reveal);
+      setPhase({ kind: "revealing", session, failed: true });
     }
   }
 
@@ -111,6 +129,14 @@ export default function VoteClient({ targetNames }: { targetNames: Record<string
     postJson("/api/vote", { sessionId: voting.session.id, idx: voting.idx, event: "shown" }).catch(() => {});
   }, [voting]);
 
+  // The pick buttons are rebuilt for every pair; if focus went with them, park it on the stage so
+  // keyboard and screen-reader users stay in the flow.
+  useEffect(() => {
+    if (voting && (!document.activeElement || document.activeElement === document.body)) {
+      stage.current?.focus({ preventScroll: true });
+    }
+  }, [voting]);
+
   // Warm the cache with the next pair while this one is judged.
   useEffect(() => {
     const next = voting?.session.matchups[voting.idx + 1];
@@ -136,6 +162,44 @@ export default function VoteClient({ targetNames }: { targetNames: Record<string
     return () => window.removeEventListener("keydown", onKey);
   }, [voting, ready]);
 
+  switch (phase.kind) {
+    case "closed":
+      return <Message title="Voting opens soon." />;
+    case "starting":
+      if (phase.again) return <Message title="Finding eight new pairs…" />;
+      break;
+    case "failed":
+      return (
+        <Message title={phase.message}>
+          <button type="button" className="button button-quiet" onClick={() => start(pool, true)}>
+            Try again
+          </button>
+          <Link href="/leaderboard" className={`${styles.skip} body-sm`}>
+            Leaderboard
+          </Link>
+        </Message>
+      );
+    case "revealing":
+      return (
+        <Message title={phase.failed ? MESSAGES.reveal : "Revealing…"}>
+          {phase.failed && (
+            <button type="button" className="button" onClick={() => loadReveal(phase.session)}>
+              Try again
+            </button>
+          )}
+        </Message>
+      );
+    case "reveal":
+      return (
+        <Reveal
+          session={phase.session}
+          reveal={phase.reveal}
+          targetNames={targetNames}
+          onAgain={() => start(pool, true)}
+        />
+      );
+  }
+
   if (phase.kind === "ask" || phase.kind === "starting") {
     const starting = phase.kind === "starting";
     return (
@@ -154,51 +218,21 @@ export default function VoteClient({ targetNames }: { targetNames: Record<string
               type="button"
               className={`button ${styles.answer}`}
               disabled={starting}
-              onClick={() => start(answer)}
+              onClick={() => start(answer, false)}
             >
               {label}
             </button>
           ))}
-          <button type="button" className={`${styles.skip} body-sm`} disabled={starting} onClick={() => start("unknown")}>
+          <button
+            type="button"
+            className={`${styles.skip} body-sm`}
+            disabled={starting}
+            onClick={() => start("unknown", false)}
+          >
             Skip
           </button>
         </div>
-        <p className={`${styles.notice} label`} role="status">
-          {notice}
-        </p>
       </section>
-    );
-  }
-
-  if (phase.kind === "closed") {
-    return (
-      <section className={`${styles.closed} container`}>
-        <h1 className="h1">Voting opens soon.</h1>
-      </section>
-    );
-  }
-
-  if (phase.kind === "revealing") {
-    return (
-      <section className={`${styles.closed} container`}>
-        <p className="h2 secondary">{notice ? MESSAGES.reveal : "Revealing…"}</p>
-        {notice && (
-          <button type="button" className="button" onClick={() => loadReveal(phase.session)}>
-            Try again
-          </button>
-        )}
-      </section>
-    );
-  }
-
-  if (phase.kind === "reveal") {
-    return (
-      <Reveal
-        session={phase.session}
-        reveal={phase.reveal}
-        targetNames={targetNames}
-        onAgain={() => start(pool)}
-      />
     );
   }
 
@@ -210,21 +244,35 @@ export default function VoteClient({ targetNames }: { targetNames: Record<string
       type="button"
       className={`button button-quiet ${styles.pick}`}
       disabled={!ready || busy}
-      aria-label={`Pick the ${side} image`}
       aria-keyshortcuts={side === "left" ? "ArrowLeft" : "ArrowRight"}
       onClick={() => vote(side)}
     >
-      {side === "left" && <kbd className={styles.key}>←</kbd>}
+      {side === "left" && (
+        <kbd className={styles.key} aria-hidden="true">
+          ←
+        </kbd>
+      )}
       This one
-      {side === "right" && <kbd className={styles.key}>→</kbd>}
+      {/* Hidden spans drop out of the accessible name, so it follows the layout. */}
+      <span className={styles.srOnly}>
+        (the <span className={styles.sideWide}>{side}</span>
+        <span className={styles.sideStacked}>{side === "left" ? "top" : "bottom"}</span> image)
+      </span>
+      {side === "right" && (
+        <kbd className={styles.key} aria-hidden="true">
+          →
+        </kbd>
+      )}
     </button>
   );
 
   return (
-    <section className={`${styles.stage} container`}>
+    <section ref={stage} tabIndex={-1} aria-labelledby="vote-prompt" className={`${styles.stage} container`}>
       <header className={styles.bar}>
         <div className={styles.prompt}>
-          <h1 className="body">Which would you rather look at?</h1>
+          <h1 id="vote-prompt" className="body">
+            Which would you rather look at?
+          </h1>
           <p className="label secondary">{targetNames[matchup.target] ?? matchup.target}</p>
         </div>
         <div

@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- vote derivatives are pre-sized WebP on the media host; re-encoding them would alter what is judged */
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { favourites } from "@/lib/favourites";
 import { mediaUrl } from "@/lib/media";
 import type { Reveal as RevealResult, SessionPayload } from "@/lib/sessions";
@@ -23,9 +24,13 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times
 export default function Reveal({ session, reveal, targetNames, onAgain }: Props) {
   const label = (slug: string) => reveal.labels[slug] ?? slug;
   const top = favourites(reveal.picks);
+  const section = useRef<HTMLElement>(null);
+
+  // The last pick button is gone; start keyboard and screen-reader users at the result.
+  useEffect(() => section.current?.focus({ preventScroll: true }), []);
 
   return (
-    <section className={`${styles.reveal} container`}>
+    <section ref={section} tabIndex={-1} className={`${styles.reveal} container`}>
       <header className={styles.head}>
         {top ? (
           <>

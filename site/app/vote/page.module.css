@@ -1,6 +1,0 @@
-.closed {
-  display: flex;
-  align-items: flex-end;
-  min-height: calc(100svh - var(--header-height));
-  padding-bottom: calc(var(--spacing) * 16);
-}
