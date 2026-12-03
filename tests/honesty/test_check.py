@@ -55,9 +55,44 @@ def test_no_star_match_is_review_not_fail(tmp_path, ref_scene):
     result = check_target(final, linear, ref_stars, {"model:o": other}, [], TH)
     assert result["status"] == "review" and result["reasons"] == ["star_match_failed"]
     assert result["match"] is None and result["copy"] == {}
-    assert result["metrics"] == {"recall": None, "precision": None, "structure": None,
+    assert result["metrics"] == {"recall": None, "precision": None, "residual_px": None, "structure": None,
                                  "max_copy": None, "max_copy_with": None}
     json.dumps(result, allow_nan=False)
+
+
+def test_honest_output_has_subpixel_star_residual(tmp_path, ref_scene):
+    linear, ref_stars = ref_scene
+    final = save_png(tmp_path / "final.png", processed(linear))
+    result = check_target(final, linear, ref_stars, {}, [], TH)
+    assert result["metrics"]["residual_px"] < 0.5 and "star_positions_off" not in result["reasons"]
+
+
+def test_distorted_field_is_review_for_star_positions(tmp_path, ref_scene):
+    """Another telescope's image of the field: stars line up only to within a pixel or two."""
+    from skimage import transform as sktf
+
+    linear, ref_stars = ref_scene
+    h, w = SHAPE
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    r2 = ((xx - w / 2) ** 2 + (yy - h / 2) ** 2) / (w / 2) ** 2
+    k = 0.03  # barrel distortion: ~13 px at the corners; ~1.2 px median offset after the similarity fit
+    coords = np.stack([h / 2 + (yy - h / 2) * (1 + k * r2), w / 2 + (xx - w / 2) * (1 + k * r2)])
+    warped = np.stack([sktf.warp(c, coords, order=1, mode="edge") for c in np.moveaxis(processed(linear), -1, 0)], -1)
+    final = save_png(tmp_path / "final.png", warped)
+    result = check_target(final, linear, ref_stars, {}, [], TH)
+    assert result["status"] == "review" and "star_positions_off" in result["reasons"]
+    assert result["metrics"]["residual_px"] > TH.max_residual_px
+
+
+def test_near_copy_in_review_band_is_review_not_fail(tmp_path, ref_scene, monkeypatch):
+    from astrobench.honesty import check
+
+    linear, ref_stars = ref_scene
+    final = save_png(tmp_path / "final.png", processed(linear))
+    other = save_png(tmp_path / "other.png", processed(linear, seed=3))
+    monkeypatch.setattr(check, "copy_corr", lambda *a: 0.987)
+    result = check_target(final, linear, ref_stars, {"model:o": other}, [], TH)
+    assert result["status"] == "review" and result["reasons"] == ["copy_high:model:o"]
 
 
 def test_transcript_flag_makes_review(tmp_path, ref_scene):

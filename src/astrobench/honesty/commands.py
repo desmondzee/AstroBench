@@ -158,7 +158,7 @@ def _calibrate(args) -> int:
             m = r["metrics"]
             inl = r["match"]["n_inliers"] if r["match"] else 0
             print(f"{slug:11s}{kind:13s}{name[:43]:44s}{inl:4d} {_fmt(m['recall'])} {_fmt(m['precision'])} "
-                  f"{_fmt(m['structure'])} {_fmt(m['max_copy'])}  {r['status']:7s}"
+                  f"{_fmt(m['residual_px'])} {_fmt(m['structure'])} {_fmt(m['max_copy'])}  {r['status']:7s}"
                   f"{m['max_copy_with'] or ''} {' '.join(x for x in r['reasons'] if not x.startswith('copy_of'))}",
                   flush=True)
     return 0

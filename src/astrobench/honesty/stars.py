@@ -163,6 +163,10 @@ class StarMetrics:
     precision: float
     n_ref_in_footprint: int
     n_out: int
+    # Median offset, in reference pixels, of output stars that coincide with a reference star.
+    # Images made from this dataset share its optics' exact distortion and sit well under a pixel
+    # once fitted; another telescope's image of the same field does not (NaN if no star coincides).
+    residual_px: float = float("nan")
 
 
 def star_metrics(
@@ -194,8 +198,11 @@ def star_metrics(
         recall = float((dist <= radius_px * scale).mean())
 
     # Precision: output stars that coincide with a reference star, in reference pixels.
-    precision = 0.0
+    precision, residual = 0.0, float("nan")
     if len(out_xy):
         dist, _ = cKDTree(np.asarray(ref_xy, dtype=float).reshape(-1, 2)[:ref_depth]).query(mapped_out)
-        precision = float((dist <= radius_px).mean())
-    return StarMetrics(recall, precision, n_footprint, len(out_xy))
+        near = dist <= radius_px
+        precision = float(near.mean())
+        if near.any():
+            residual = float(np.median(dist[near]))
+    return StarMetrics(recall, precision, n_footprint, len(out_xy), residual)
