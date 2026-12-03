@@ -27,6 +27,7 @@ class Target:
     lights: dict[str, list[str]]  # filter -> source dirs
     flats: dict[str, list[str]]  # filter -> source dirs
     exclude: tuple[str, ...] = ()  # fnmatch patterns on file names
+    blurb: str = ""  # one line for the website
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,12 @@ def _dir_map(table: dict | None, where: str) -> dict[str, list[str]]:
     return out
 
 
+def _blurb(value, slug: str) -> str:
+    if not isinstance(value, str) or "\n" in value:
+        raise ValueError(f"{slug}.blurb: expected a one-line string, got {value!r}")
+    return value.strip()
+
+
 def load_targets(path: Path) -> tuple[list[Target], Calibration]:
     raw = tomllib.loads(Path(path).read_text())
     targets: list[Target] = []
@@ -86,6 +93,7 @@ def load_targets(path: Path) -> tuple[list[Target], Calibration]:
             lights=_dir_map(t.get("lights"), f"{slug}.lights"),
             flats=_dir_map(t.get("flats"), f"{slug}.flats"),
             exclude=tuple(t.get("exclude", [])),
+            blurb=_blurb(t.get("blurb", ""), slug),
         ))
     cal = raw.get("calibration", {})
     calib = Calibration(

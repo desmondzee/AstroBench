@@ -76,6 +76,18 @@ def test_repo_targets_toml_has_the_five_targets_with_relative_paths():
         assert not p.startswith("/"), p
         assert ".." not in Path(p).parts, p
     assert set(calib.darks) == {"30s", "60s", "90s", "120s", "180s", "300s"}
+    for t in targets:
+        assert t.blurb and "\n" not in t.blurb, t.slug
+
+
+def test_load_targets_reads_optional_one_line_blurb(tmp_path):
+    targets, _ = load_targets(_write(tmp_path, EXAMPLE))
+    assert targets[0].blurb == ""
+    text = EXAMPLE.replace('exclude = []', 'exclude = []\nblurb = "The Pillars of Creation."')
+    targets, _ = load_targets(_write(tmp_path, text))
+    assert targets[0].blurb == "The Pillars of Creation."
+    with pytest.raises(ValueError, match="blurb"):
+        load_targets(_write(tmp_path, EXAMPLE.replace('exclude = []', 'exclude = []\nblurb = """two\nlines"""')))
 
 
 def _one_light(path: str, slug: str = "eagle", filt: str = "L") -> str:

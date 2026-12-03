@@ -7,6 +7,7 @@
 [[target]]
 slug = "california"
 name = "California Nebula (NGC 1499)"
+blurb = "A long, faint cloud of glowing hydrogen in Perseus, shot through H-alpha, O III and S II filters."
 exclude = []
 # Night 1 only (2026-11-20); night 2 is misaligned. No S flat exists.
 [target.lights]
@@ -20,6 +21,7 @@ O = "California Nebula/subs/2026-11-20/Flats/O"
 [[target]]
 slug = "eagle"
 name = "Eagle Nebula (M16)"
+blurb = "A star-forming region in Serpens, home of the Pillars of Creation, shot through L, R, G and B filters."
 exclude = []
 # Do not include the misfiled Eagle L frames under Lagoon. No flats.
 [target.lights]
@@ -32,6 +34,7 @@ B = "Eagle Nebula/subs/2025-06-27/B"
 [[target]]
 slug = "pleiades"
 name = "Pleiades (M45)"
+blurb = "The Seven Sisters, a young open cluster in Taurus wrapped in faint blue reflection nebulosity, shot through L, R, G and B filters."
 # The packer skips any file whose bytes already exist in the same destination folder, whatever
 # its name, so byte-identical "(2)" copies are dropped automatically (the original name is kept).
 # A "(2)" file with different bytes is kept as a separate frame; add exclude = ["*(2).fits"]
@@ -47,6 +50,7 @@ B = "Pleiades/subs/2026-02-15/B"
 [[target]]
 slug = "m82"
 name = "M82 (Cigar Galaxy)"
+blurb = "An edge-on starburst galaxy in Ursa Major with red hydrogen outflows, shot with a one-shot colour camera."
 exclude = []
 # Different (one-shot-colour) camera on the 16-inch scope. The 0-byte _0030.fit is skipped
 # automatically. No flats: the `Flat (294)` set was taken at a different rotator angle.
@@ -57,6 +61,7 @@ OSC = "16 INCH/M82"
 [[target]]
 slug = "ring"
 name = "Ring Nebula (M57)"
+blurb = "A small, bright planetary nebula in Lyra, the shell shed by a dying star, shot through H-alpha and O III filters."
 exclude = []
 # Raw subs only (not process/ or pp_ files). No flats.
 [target.lights]

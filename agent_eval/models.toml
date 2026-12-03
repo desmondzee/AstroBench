@@ -4,10 +4,13 @@
 #   (e.g. `-medium`); Devin has no separate effort flag, so extra_args stays empty.
 # Prices: USD per 1M tokens, as shown by `devin models list` on 2026-12-02
 #   (snapshot in agent_eval/models.snapshot.json). Used only to estimate cost from token counts.
+# label, lab: the public name and maker shown on the website (after the vote reveal).
 
 # --- Round 1 ---
 
 [models.claude-opus-5-5-medium]
+label = "Claude Opus 5.5"
+lab = "Anthropic"
 devin_model = "claude-opus-5-5-medium"
 extra_args = []
 price_in_per_mtok = 4.0
@@ -15,6 +18,8 @@ price_cached_per_mtok = 0.2
 price_out_per_mtok = 20.0
 
 [models.gpt-6-2-sol-medium]
+label = "GPT-6.2 Sol"
+lab = "OpenAI"
 devin_model = "gpt-6-2-sol-medium"
 extra_args = []
 price_in_per_mtok = 2.0
@@ -22,6 +27,8 @@ price_cached_per_mtok = 0.1
 price_out_per_mtok = 10.0
 
 [models.gemini-4-carbon-medium]
+label = "Gemini 4 Carbon"
+lab = "Google"
 devin_model = "gemini-4-carbon-medium"
 extra_args = []
 price_in_per_mtok = 4.0
@@ -29,6 +36,8 @@ price_cached_per_mtok = 0.2
 price_out_per_mtok = 20.0
 
 [models.kimi-k3-1-pro-medium]
+label = "Kimi K3.1 Pro"
+lab = "Moonshot AI"
 devin_model = "kimi-k3-1-pro-medium"
 extra_args = []
 price_in_per_mtok = 2.0
@@ -36,6 +45,8 @@ price_cached_per_mtok = 0.2
 price_out_per_mtok = 10.0
 
 [models.claude-fable-5-2-medium]
+label = "Claude Fable 5.2"
+lab = "Anthropic"
 devin_model = "claude-fable-5-2-medium"
 extra_args = []
 price_in_per_mtok = 8.0
@@ -43,6 +54,8 @@ price_cached_per_mtok = 0.2
 price_out_per_mtok = 40.0
 
 [models.gpt-6-2-astra-medium]
+label = "GPT-6.2 Astra"
+lab = "OpenAI"
 devin_model = "gpt-6-2-astra-medium"
 extra_args = []
 price_in_per_mtok = 8.0
@@ -50,6 +63,8 @@ price_cached_per_mtok = 0.4
 price_out_per_mtok = 40.0
 
 [models.grok-4-7-medium]
+label = "Grok 4.7"
+lab = "xAI"
 devin_model = "grok-4-7-medium"
 extra_args = []
 price_in_per_mtok = 2.0
@@ -58,6 +73,8 @@ price_out_per_mtok = 6.0
 
 # SWE-2.1 (Cognition's own model) is both a round-1 entry and the cheap smoke-test model.
 [models.swe-2-1-medium]
+label = "SWE-2.1"
+lab = "Cognition"
 devin_model = "swe-2-1-medium"
 extra_args = []
 price_in_per_mtok = 0.0  # listed as Free

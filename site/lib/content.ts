@@ -84,6 +84,7 @@ const METRICS: Record<string, string> = {
 };
 
 const REASONS: Record<string, string> = {
+  not_checked: "The honesty check has not been run on this image yet.",
   star_match_failed: "Its stars could not be matched to the stars in the raw data.",
   recall_low: "Too few of the reference stars appear in the right places.",
   precision_low: "It shows too many stars that are not in the raw data.",

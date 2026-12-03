@@ -74,13 +74,41 @@ def _robust_normalise(img: np.ndarray) -> np.ndarray:
     return (img - med) / max(1.4826 * mad, 1e-12)
 
 
+def filter_dirs(packed_root: Path, slug: str) -> list[Path]:
+    """A target's light folders, one per filter, in stacking order."""
+    lights = Path(packed_root) / slug / "lights"
+    filters = sorted(d for d in lights.iterdir() if d.is_dir()) if lights.is_dir() else []
+    if not filters:
+        raise FileNotFoundError(f"no filter folders under {lights}")
+    return filters
+
+
+def first_light(filter_dir: Path) -> Path | None:
+    """The first light of a filter folder, or None if it has none."""
+    files = _fits_files(Path(filter_dir))
+    return files[0] if files else None
+
+
+def prepare_frame(path: Path, packed_root: Path, dark_cache: dict | None = None) -> np.ndarray:
+    """A light prepared exactly as the reference stack prepares it (see `_prepare_frame`)."""
+    return _prepare_frame(Path(path), Path(packed_root), {} if dark_cache is None else dark_cache)
+
+
+def geometry_frame(packed_root: Path, slug: str, dark_cache: dict | None = None) -> np.ndarray:
+    """The prepared raw frame whose pixel grid the reference stack, and so every honesty `Match`, uses:
+    the first light of the first filter that has any (as in `build_reference`)."""
+    for filt in filter_dirs(packed_root, slug):
+        path = first_light(filt)
+        if path is not None:
+            return prepare_frame(path, packed_root, dark_cache)
+    raise FileNotFoundError(f"no light frames found under {Path(packed_root) / slug / 'lights'}")
+
+
 def build_reference(packed_root: Path, slug: str, out_dir: Path, max_frames_per_filter: int = 20) -> Path:
     """Stack a target's lights into `out_dir/<slug>.fits` plus its star list `<slug>.stars.npy`."""
     packed_root, out_dir = Path(packed_root), Path(out_dir)
     lights = packed_root / slug / "lights"
-    filters = sorted(d for d in lights.iterdir() if d.is_dir())
-    if not filters:
-        raise FileNotFoundError(f"no filter folders under {lights}")
+    filters = filter_dirs(packed_root, slug)
 
     dark_cache: dict = {}
     ref_stars: np.ndarray | None = None

@@ -166,6 +166,7 @@ describe("describeReason", () => {
     expect(describeReason("flag:image_download", models)).toMatch(/downloaded an image/i);
     expect(describeReason("flag:results_url", models)).toMatch(/published results/i);
     expect(describeReason("flag:generative_model", models)).toMatch(/generative/i);
+    expect(describeReason("not_checked", models)).toMatch(/not been run/i);
   });
 
   it("passes unknown codes through rather than hiding them", () => {

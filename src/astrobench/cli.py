@@ -7,11 +7,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="group", required=True)
     from astrobench.data import commands as data_commands
     from astrobench.honesty import commands as honesty_commands
+    from astrobench.publish import commands as publish_commands
     from astrobench.runner import commands as runner_commands
 
     data_commands.register(sub)
     runner_commands.register(sub)
     honesty_commands.register(sub)
+    publish_commands.register(sub)
     return parser
 
 
