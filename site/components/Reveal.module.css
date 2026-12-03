@@ -1,0 +1,80 @@
+/* The reveal: the favourite set large, then each pick as a quiet card led by the chosen image. */
+
+.reveal {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--section) / 2);
+  padding-top: calc(var(--spacing) * 16);
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--spacing) * 4);
+}
+
+.head h1 {
+  max-width: 18ch;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing) * 3);
+  padding-top: calc(var(--spacing) * 6);
+}
+
+.picks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--spacing) * 10) var(--gutter);
+}
+
+.pick {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 2);
+  min-width: 0;
+}
+
+.thumbs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin-bottom: calc(var(--spacing) * 2);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  aspect-ratio: 3 / 2;
+}
+
+.thumbs img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumbs[data-count="2"] img {
+  opacity: 0.7;
+}
+
+.name {
+  white-space: nowrap;
+}
+
+.chosen {
+  font-weight: var(--weight-strong);
+}
+
+@media (min-width: 40rem) {
+  .picks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 64rem) {
+  .picks {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

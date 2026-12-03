@@ -1,0 +1,96 @@
+/* Two equal panes, side by side from 768px, stacked below. The pair always fits the viewport so
+   the choice buttons stay in reach without scrolling. */
+
+.pair {
+  --chrome: 14rem; /* top bar, captions, "can't decide" and gaps */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--spacing) * 4);
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 2);
+  min-width: 0;
+}
+
+.pane {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: var(--ratio);
+  max-height: calc((100svh - var(--header-height) - var(--chrome)) / 2);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: rgb(237 236 232 / 0.02);
+  cursor: zoom-in;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.pane[data-zoomed] {
+  cursor: grab;
+}
+
+.pane[data-zoomed]:active {
+  cursor: grabbing;
+}
+
+.frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+  opacity: 0;
+  transition: opacity 0.4s var(--ease);
+  will-change: transform;
+}
+
+.frame[data-loaded] {
+  opacity: 1;
+}
+
+.frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.hiRes {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+
+.hiRes[data-loaded] {
+  opacity: 1;
+}
+
+.failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.caption {
+  display: flex;
+}
+
+@media (min-width: 48rem) {
+  .pair {
+    --chrome: 12rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: calc(var(--spacing) * 3);
+  }
+
+  .pane {
+    max-height: calc(100svh - var(--header-height) - var(--chrome));
+  }
+}
