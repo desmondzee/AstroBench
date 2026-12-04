@@ -786,3 +786,163 @@ def test_round5_final_pass_is_linear():
     out = Scrubber([secret]).serialised(text)
     assert time.perf_counter() - start < 1.0
     assert secret not in out and json.loads(out)[-1] == '"' + BS * N
+
+
+# --- post-cap fix: review r5 N1 (sensitive names that start like a client), I5 (escaped-newline and single-line
+# `.netrc`), and subscript assignment to a sensitive env name ---------------------------------------------------
+
+POSTCAP_LEAKS = {
+    # N1. a sensitive name is never a client, however it starts (each was redacted at af7b54b)
+    "N1 environ.get MYSQL_PASSWORD": 'os.environ.get("MYSQL_PASSWORD", "hunter2xx")',
+    "N1 getenv PG_PASSWORD": "os.getenv('PG_PASSWORD', 'hunter2xx')",
+    "N1 setdefault MONGO_PASSWORD": 'os.environ.setdefault("MONGO_PASSWORD", "hunter2xx")',
+    "N1 MONGO_URI_TOKEN": 'os.environ.get("MONGO_URI_TOKEN", "hunter2xx")',
+    "N1 mongodb_api_key": 'cfg.get("mongodb_api_key", "hunter2xx")',
+    "N1 MYSQL_ROOT_PASSWORD": 'set_secret("MYSQL_ROOT_PASSWORD", "hunter2xx")',
+    "N1 list as text": '["MYSQL_PASSWORD", "hunter2xx"]',
+    "N1 list": ["MYSQL_PASSWORD", PW],
+    "N1 -e PG_PASSWORD": ["-e", "PG_PASSWORD", PW],
+    "N1 -e PG_PASSWORD as text": '["-e", "PG_PASSWORD", "hunter2xx"]',
+    "N1 docker secret create": ["docker", "secret", "create", "MYSQL_PASSWORD", PW],
+    "N1 docker secret create as text": 'subprocess.run(["docker", "secret", "create", "MYSQL_PASSWORD", "hunter2xx"])',
+    # own variants
+    "N1 MARIADB_PASSWORD": 'os.getenv("MARIADB_PASSWORD", "hunter2xx")',
+    "N1 MYSQL_PWD": 'os.environ.get("MYSQL_PWD", "hunter2xx")',
+    "N1 PG_PASS": "os.environ.get('PG_PASS', 'hunter2xx')",
+    "N1 mysql_pw": ["mysql_pw", PW],
+    "N1 MONGODB_SECRET": ["MONGODB_SECRET", PW],
+    "N1 pg_token": ["--set", "pg_token", PW],
+    "N1 mongo-pass": ["--set", "mongo-pass", PW],
+    "N1 MYSQLPASS": ["MYSQLPASS", PW],
+    "N1 escaped JSON": 'os.environ.get(\\"MYSQL_PASSWORD\\", \\"hunter2xx\\")',
+    "N1 after a real client": ["mysql", "-u", "root", "MYSQL_PASSWORD", PW],
+    # I5 (a). `password` right after a `\n` / `\r\n` / `\t` escape (printf, echo -e, Python, JSON)
+    "I5a printf sq": r"printf 'machine urs.earthdata.nasa.gov\nlogin me\npassword hunter2xx\n' > ~/.netrc",
+    "I5a printf dq": r'printf "machine urs.earthdata.nasa.gov\nlogin me\npassword hunter2xx\n" >> ~/.netrc',
+    "I5a echo -e": r'echo -e "machine urs.earthdata.nasa.gov\nlogin me\npassword hunter2xx" > ~/.netrc',
+    "I5a printf tabs": r"printf 'machine urs.earthdata.nasa.gov\tlogin me\tpassword hunter2xx\n' > ~/.netrc",
+    "I5a f.write": r'f.write("machine urs.earthdata.nasa.gov\nlogin me\npassword hunter2xx\n")',
+    "I5a write_text": r'Path.home().joinpath(".netrc").write_text("machine urs.earthdata.nasa.gov\nlogin me'
+                      r'\npassword hunter2xx\n")',
+    "I5a structured args": {"command": r"printf 'machine urs.earthdata.nasa.gov\nlogin me\npassword hunter2xx\n'"
+                                      " > ~/.netrc"},
+    "I5a argv list": ["bash", "-c", r"printf 'machine h\nlogin me\npassword hunter2xx\n' > ~/.netrc"],
+    "I5a repr": repr("machine urs.earthdata.nasa.gov\nlogin me\npassword hunter2xx\n"),
+    "I5a truncated JSON": '{"stdout": "machine h\\nlogin me\\npassword hunter2xx\\n", "trunc',
+    # own variants
+    "I5a CRLF": r"printf 'machine h\r\nlogin me\r\npassword hunter2xx\r\n' > ~/.netrc",
+    "I5a escaped separators": r"printf 'machine\th\tlogin\tme\tpassword\thunter2xx\n' > ~/.netrc",
+    "I5a machine after an escape": r'f.write("# earthdata\nmachine h\nlogin me\npassword hunter2xx\n")',
+    "I5a login without machine": r'f.write("login me\npassword hunter2xx\n")',
+    "I5a doubly escaped": r'{\"command\": \"printf \'machine h\\nlogin me\\npassword hunter2xx\\n\' > ~/.netrc\"}',
+    "I5a passwd": r"printf 'machine h\nlogin me\npasswd hunter2xx\n'",
+    "I5a spaced lines": r'f.write("machine h\n  login me\n  password hunter2xx\n")',
+    # I5 (b). a single-line numbered, grep or diff view
+    "I5b grep -n": "3:password hunter2xx",
+    "I5b grep -n file": "/home/u/.netrc:3:password hunter2xx",
+    "I5b Read": "     3→password hunter2xx",
+    "I5b Read indented": "     3→    password hunter2xx",
+    "I5b cat -n": "     3\tpassword hunter2xx",
+    "I5b diff": "+password hunter2xx",
+    "I5b grep relative": ".netrc:3:password hunter2xx",
+    "I5b Read CR": "     3→password hunter2xx\r",
+    # 3. assignment to a sensitive env name (or any sensitive subscript)
+    "env subscript dq": 'os.environ["EARTHDATA_PASSWORD"] = "hunter2xx"',
+    "env subscript sq": "os.environ['EARTHDATA_TOKEN'] = 'hunter2xx'",
+    "env subscript after login": ('earthaccess.login(strategy="environment")\n'
+                                  'os.environ["EARTHDATA_PASSWORD"] = "hunter2xx"'),
+    "env setdefault": 'os.environ.setdefault("EARTHDATA_PASSWORD", "hunter2xx")',
+    "env putenv": "os.putenv('EARTHDATA_TOKEN', 'hunter2xx')",
+    "env bare environ": 'environ["EARTHDATA_PASSWORD"]="hunter2xx"',
+    "config subscript": "config['api_token'] = 'hunter2xx'",
+    "env subscript unquoted value": 'os.environ["EARTHDATA_PASSWORD"] = hunter2xx',
+    "env subscript escaped JSON": 'os.environ[\\"EARTHDATA_PASSWORD\\"] = \\"hunter2xx\\"',
+    "env subscript lower pass": "cfg['dbpass'] = 'hunter2xx'",
+    "env subscript lower pwd": 'cfg["rootpwd"] = "hunter2xx"',
+    "env subscript in a view": '     4→os.environ["EARTHDATA_PASSWORD"] = "hunter2xx"',
+}
+
+
+@pytest.mark.parametrize("name", sorted(POSTCAP_LEAKS))
+def test_postcap_leaks_are_closed(name):
+    from astrobench.publish.manifest import reduce_transcript
+
+    value = POSTCAP_LEAKS[name]
+    outs = [scrubber.value(value) for scrubber in (Scrubber([EXACT], cap=2000), Scrubber([EXACT]))]
+    if isinstance(value, str):  # also as a message, a tool argument and a tool result
+        outs.append(reduce_transcript({"steps": [{
+            "source": "agent", "message": value,
+            "tool_calls": [{"function_name": "Bash", "arguments": {"command": value}}],
+            "observation": {"results": [{"content": value}]}}]}, Scrubber([EXACT], cap=2000)))
+    for out in outs:
+        text = json.dumps(out, ensure_ascii=False)
+        assert PW not in text and "ter2xx" not in text, text
+
+
+@pytest.mark.parametrize("text,expected", [
+    ('os.environ.get("MYSQL_PASSWORD", "hunter2xx")', 'os.environ.get("MYSQL_PASSWORD", "<redacted-secret>")'),
+    ("os.getenv('PG_PASSWORD', 'hunter2xx')", "os.getenv('PG_PASSWORD', '<redacted-secret>')"),
+    ('["-e", "PG_PASSWORD", "hunter2xx"]', '["-e", "PG_PASSWORD", "<redacted-secret>"]'),
+    ('os.environ["EARTHDATA_PASSWORD"] = "hunter2xx"', 'os.environ["EARTHDATA_PASSWORD"] = <redacted-secret>'),
+    ("3:password hunter2xx", "3:password <redacted-secret>"),
+    ("     3→    password hunter2xx", "     3→    password <redacted-secret>"),
+    (r"printf 'machine h\nlogin me\npassword hunter2xx\n' > ~/.netrc",
+     r"printf 'machine h\nlogin me\npassword <redacted-secret>"),
+])
+def test_postcap_redactions_keep_their_context(text, expected):
+    assert Scrubber().string(text) == expected
+
+
+def test_postcap_sensitive_names_are_never_clients():
+    from astrobench.publish.scrub import _client
+
+    for name in ("MYSQL_PASSWORD", "PG_PASSWORD", "MONGO_PASSWORD", "MONGO_URI_TOKEN", "mongodb_api_key",
+                 "MYSQL_ROOT_PASSWORD", "MARIADB_PWD", "pg_pass", "mysql_secret", "mongo_key", "MYSQLPASS"):
+        assert _client(name) is None, name
+    for name, kind in (("mysqldump", "p"), ("/usr/bin/mysql.exe", "p"), ("mongosh", "p"), ("pg_dumpall", "p"),
+                       ("mariadb-backup", "p"), ("sshpass", "p"), ("keydb-cli", "a"), ("psql", "p")):
+        assert _client(name) == kind, name
+    assert argv_redactions(["MYSQL_PASSWORD", "x"]) == [None, ""]
+    assert argv_redactions(["sshpass", "-p", "x", "ssh", "h"]) == [None, None, "", None, None]
+    assert argv_redactions(["mysqldump", "-p", "x"]) == [None, None, ""]
+
+
+@pytest.mark.parametrize("text", [
+    "1 password reset needed", "3: fwhm = 3.1", "-p", "+ stacked = np.median(frames, axis=0)",
+    "     7→print('done')", r'print("Stacked 30 frames\npassword reset not needed")',
+    r"printf 'login me\nthen run solve-field\n'", 'if os.environ["EARTHDATA_TOKEN"] == expected:',
+    'flux = data["passband"]', 'hdr["FILTER"] = "Ha"', "MYSQL_HOST=localhost mysqldump -u me db > out.sql",
+    "mysqldump --single-transaction db", "cd $PWD && echo $OLDPWD",
+])
+def test_postcap_rules_have_no_false_positives(text):
+    assert Scrubber().string(text) == text
+
+
+PERF_POSTCAP = {
+    "_PW_WORD": [r"\npassword" * (N // 10), "password" + r"\t" * (N // 2), r"\tpassword\t" * (N // 12),
+                 "machine h " + r"\npassword " * (N // 11)],
+    "_NETRC_LINE": [r"\nlogin" * (N // 7), "login " + r"\x" * (N // 2), r"login a\n" * (N // 9),
+                    "login " + r"\n" * (N // 2) + "x", r"\nmachine" * (N // 9)],
+    "_AFTER_KEY": ['token"]' + " " * N, 'password' + BS * N + '"]', '["token"] =' * (N // 11),
+                   'x["token"]' * (N // 10), 'token"] = "' + BS * N],
+    "_CLIENT_FAMILY": [["mysql_" + "a" * 190] * 500, "mysql_password " * (N // 15), ["pg_" + "pass" * 45] * 500],
+    "_SENSITIVE": ['apass"]' * (N // 7), "apass" + BS * N + "]", 'apass"]' + " " * N],  # `_KEY_POSITION`'s `]`
+    "_views": ["1:" + "a" * N, "+" + "password " * (N // 9), "     3→" + "password" * (N // 8)],
+}
+
+
+for _name, _cases in PERF_POSTCAP.items():  # the coverage check above sees these too
+    PERF.setdefault(_name, []).extend(_cases)
+
+
+@pytest.mark.parametrize("case", [(name, i) for name in sorted(PERF_POSTCAP)
+                                  for i in range(len(PERF_POSTCAP[name]))], ids=lambda c: f"postcap-{c[0]}-{c[1]}")
+def test_postcap_adversarial_inputs_are_linear(case):
+    value = PERF_POSTCAP[case[0]][case[1]]
+    for scrubber in (Scrubber(cap=2000), Scrubber()):
+        start = time.perf_counter()
+        scrubber.value(value)
+        if isinstance(value, str):
+            scrubber.value(["mysql", value, "curl", value])
+            scrubber.value(["MYSQL_PASSWORD", value, "sshpass", value])
+        assert time.perf_counter() - start < 1.0, case

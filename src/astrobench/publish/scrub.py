@@ -7,9 +7,9 @@ lists written as text, `<password>` elements, client password flags such as `mys
 `docker login -p` / `redis-cli -a` / curl `-u` / HTTPie `-a` with the value read as a shell word, `.netrc`
 and SQL passwords, URL credentials and parameters, auth headers, PEM keys, long high-entropy runs, emails),
 and exactly (literal secrets from a file or the environment). The multi-line rules also run on file views
-with their per-line prefixes removed (`    12→` Read-tool lines, `cat -n`, `grep -n`, diffs). Structured
-data is scrubbed as data and serialised afterwards; strings that hold JSON are parsed and scrubbed
-structurally too.
+(a single line too) with their per-line prefixes removed (`    12→` Read-tool lines, `cat -n`, `grep -n`,
+diffs). Structured data is scrubbed as data and serialised afterwards; strings that hold JSON are parsed and
+scrubbed structurally too.
 
 Order per string: lone surrogates replaced -> exact secrets replaced on the whole string -> embedded JSON
 parsed and scrubbed structurally (up to MAX_JSON_IN_STRING) -> a safe cut to the pattern window (back to a
@@ -45,7 +45,7 @@ MAX_NAME = 200  # longer list items are never treated as key names
 # `pass` glued to a word is a filter name after band/high/low (`BANDPASS`, `highpass`, `low_pass`), and
 # English after by/com/sur (`bypass`, `compass`, `surpass`); after anything else it may be a password key.
 _PASS_GUARD = r"(?<!band)(?<!high)(?<!low)(?<!band[_-])(?<!high[_-])(?<!low[_-])(?<!by)(?<!com)(?<!sur)"
-_KEY_POSITION = r"(?=\\*[\"']?[ \t]*[:=：＝]|$)"  # right before a `:` / `=` (or the end of a key)
+_KEY_POSITION = r"(?=\\*[\"']?\]?[ \t]*[:=：＝]|$)"  # right before a `:` / `=` (or `"] =`, or the end of a key)
 SENSITIVE = (r"(?:api[_-]?key|token|secret|password|passwd|passphrase"
              rf"|{_PASS_GUARD}(?:(?<![a-z])pass(?![a-z])|(?-i:PASS(?:WORD|WD|PHRASE)?(?![A-Z]))"
              rf"|(?<=[a-z])pass{_KEY_POSITION})"
@@ -66,13 +66,17 @@ _CLIENT_KINDS = {
     "login": r"docker|podman|nerdctl|buildah|skopeo|oras|helm",
 }
 _CLIENT = re.compile("|".join(f"(?P<{k}>{v})" for k, v in {**_CLIENT_KINDS, "curl": "curl|wget"}.items()))
+# The family wildcards above (`mysqldump`, `mongosh`, `pg_dump`) never take a name with a secret part in its tail
+# (`MYSQL_PASSWORD`, `PG_PASS`, `mongodb_api_key`): that is a key, and the item after it its value.
+_CLIENT_FAMILY = re.compile(r"mysql|mariadb|mongo|pg_")
 
 _SEP = r"[^\S\r\n]*[:=：＝][^\S\r\n]*"  # `:` or `=` (also full-width), never across a line break
 # A value: quoted to its closing quote (backslash escapes allowed, also the `\"...\"` form of JSON inside a
 # string), else everything to the end of the line.
 _VALUE = r"""(?:\\*"(?!"")(?:\\.|[^"\\\r\n])*\\?"|'(?!'')(?:\\.|[^'\\\r\n])*'|[^\r\n]+)"""
 _KEY_TAIL = re.compile(r"[\w.-]*")
-_AFTER_KEY = re.compile(rf"(\\*[\"']?{_SEP})({_VALUE})")
+# also a subscript assignment: `os.environ["EARTHDATA_PASSWORD"] = v`, `cfg['token']=v` (not `==`)
+_AFTER_KEY = re.compile(rf"(\\*[\"']?{_SEP}|\\*+[\"']\][^\S\r\n]*+=(?!=)[^\S\r\n]*+)({_VALUE})")
 # Between two quoted list items written as text: `', '`, `", "`, `\\", \\"`. An item's value then runs to its
 # closing quote; elsewhere a flag's value is quoted, or a token.
 _ITEM_SEP = r"""\\*["'][ \t]*,[ \t]*\\*["']"""
@@ -113,13 +117,19 @@ _CLIENT_SCAN = re.compile(
     r"|(?P<login>(?<![\w.-])login(?![\w.-]))"
     rf"""|(?P<flag>(?<![^\s"'\\])(?:-[pPa]|--auth))(?:{_ITEM_SEP}(?!-)|[ \t]++(?!-)|)(?P<value>{_ARG})"""
     r"|(?P<eol>\n)", re.IGNORECASE)
-# `password 'x'` (SQL `WITH PASSWORD`, prose), `PASSWORD('x')`, `.netrc`'s `password x`; see `_password_words`.
-_PW_WORD = re.compile(rf"""(?<![\w.-])(?:password|passwd)([ \t]++|[ \t]*+\([ \t]*+)({_WORD})""", re.IGNORECASE)
+# The start of a word, also right after a `\n` / `\r` / `\t` escape: `printf 'machine h\nlogin me\npassword x'`.
+_WORD_START = r"(?:(?<![\w.-])|(?<=\\[ntr]))"
+# `password 'x'` (SQL `WITH PASSWORD`, prose), `PASSWORD('x')`, `.netrc`'s `password x` (or `password\tx`); see
+# `_password_words`.
+_PW_WORD = re.compile(rf"""{_WORD_START}(?:password|passwd)((?:[ \t]|\\t)++|[ \t]*+\([ \t]*+)({_WORD})""",
+                      re.IGNORECASE)
 _IDENTIFIED = re.compile(rf"""(?<![\w.-])(identified[ \t]++(?:with[ \t]++[\w.-]++[ \t]++)?by[ \t]++"""
                          rf"""(?:password[ \t]++)?)({_WORD})""", re.IGNORECASE)
-# A `.netrc` line: `machine h login u password p`, `default login u password p`, or `password p` alone.
-_NETRC_LINE = re.compile(r"(?<![\w.-])(?:machine|default)(?![\w.-])|(?<![\w.-])login[ \t]++\S++[ \t]++passw",
-                         re.IGNORECASE)
+# A `.netrc` line: `machine h login u password p`, `default login u password p`, or `password p` alone; entries
+# may be split by `\n` / `\t` escapes (one `printf` or `f.write` line).
+_NETRC_SEP = r"(?:[ \t]|\\[ntr])++"
+_NETRC_LINE = re.compile(rf"{_WORD_START}(?:machine|default)(?![\w.-])"
+                         rf"|{_WORD_START}login{_NETRC_SEP}(?:[^\s\\]|\\[^ntr\s])++{_NETRC_SEP}passw", re.IGNORECASE)
 _LONE_PW = re.compile(r"[ \t]*+(?:password|passwd)[ \t]++\S++[ \t]*+\r?", re.IGNORECASE)
 # Per-line prefixes of file views: Claude Code's Read tool (`    12→`), `cat -n` / `nl` (`    12\t`), editors and
 # pagers (`  12 | `, `  12 `), `grep -n` (`file:12:`, context `file-12-`, `12:`), and unified diffs (`+`, `-`, ` `).
@@ -196,7 +206,12 @@ def _client(item) -> str | None:
     """The kind of client (see `_CLIENT_KINDS`) an argv item names, or None."""
     name = _program(item)
     found = _CLIENT.fullmatch(name) if name else None
-    return found.lastgroup if found else None
+    if found is None:
+        return None
+    family = _CLIENT_FAMILY.match(name)
+    if family and (_SENSITIVE.search(name, family.end()) or "key" in name[family.end():]):
+        return None  # `MYSQL_PASSWORD`, `mongodb_api_key`: a sensitive name, never a client
+    return found.lastgroup
 
 
 # --- argv-like sequences (structured lists, and quoted lists written as text) ---------------------------------
@@ -248,7 +263,7 @@ def argv_redactions(items: list) -> list[str | None]:
     secret). The client (mysql, curl, `docker login`, ...) may appear anywhere (`sudo`, `env`, `docker exec`,
     ...); the flags after it are read in its terms. Every client seen stays in force, so a later item that
     happens to name one (`-u docker`) never turns an earlier client's `-p` off. A client's own name is never a
-    secret (`sshpass`)."""
+    secret (`sshpass`), and a sensitive name is never a client (`MYSQL_PASSWORD`, see `_client`)."""
     out, redact_next, kinds = [], False, set()
     for item in items:
         if redact_next:
@@ -343,7 +358,8 @@ def _client_flags(text: str) -> str:
     out, last, kinds = [], 0, set()
     for m in _CLIENT_SCAN.finditer(text):
         if m.group("client"):
-            kinds.add(_client(m.group("client")))
+            if named := _client(m.group("client")):
+                kinds.add(named)
         elif m.group("login"):
             if "login" in kinds:
                 kinds.add("dlogin")
@@ -476,9 +492,7 @@ def _views(text: str) -> str:
 
 def patterns(text: str) -> str:
     """Pattern scrub of one string (no exact pass, no JSON parsing, no cutting)."""
-    text = _multiline(text)
-    if "\n" in text:
-        text = _views(text)
+    text = _views(_multiline(text))  # a single line too: `3:password x` (`grep -n`), `     3→password x`
     if "PRIVATE KEY-----" in text:
         text = _PEM.sub(REDACTED, text)
     if "Organization:" in text:
