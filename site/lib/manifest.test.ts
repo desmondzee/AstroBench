@@ -63,21 +63,17 @@ describe("getVoteIndex", () => {
 });
 
 describe("mediaUrl", () => {
-  it("prefixes /media by default", () => {
-    vi.stubEnv("NEXT_PUBLIC_MEDIA_BASE_URL", undefined);
+  it("points at the media route handler", () => {
     expect(mediaUrl("v/abc.webp")).toBe("/media/v/abc.webp");
   });
 
   it("handles leading slashes on the path", () => {
-    vi.stubEnv("NEXT_PUBLIC_MEDIA_BASE_URL", undefined);
     expect(mediaUrl("/v/abc.webp")).toBe("/media/v/abc.webp");
     expect(mediaUrl("//runs/m/t/final.webp")).toBe("/media/runs/m/t/final.webp");
   });
 
-  it("uses NEXT_PUBLIC_MEDIA_BASE_URL with or without a trailing slash", () => {
+  it("ignores NEXT_PUBLIC_MEDIA_BASE_URL: an external host would serve model-labelled files to anyone", () => {
     vi.stubEnv("NEXT_PUBLIC_MEDIA_BASE_URL", "https://media.example.org/r1/");
-    expect(mediaUrl("/z/abc.webp")).toBe("https://media.example.org/r1/z/abc.webp");
-    vi.stubEnv("NEXT_PUBLIC_MEDIA_BASE_URL", "https://media.example.org/r1");
-    expect(mediaUrl("z/abc.webp")).toBe("https://media.example.org/r1/z/abc.webp");
+    expect(mediaUrl("runs/m/t/final.webp")).toBe("/media/runs/m/t/final.webp");
   });
 });

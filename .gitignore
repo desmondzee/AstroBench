@@ -17,6 +17,7 @@ __pycache__/
 /data/private/
 # website: generated data and media stay private until launch; build output and deps
 /site/data/
+/site/media/
 /site/public/media/
 /site/node_modules/
 /site/.next/
