@@ -6,16 +6,17 @@
     "recall": 0.8536585365853658,
     "precision": 0.98,
     "residual_px": 0.3034573404708216,
+    "scale": 0.9998012645758116,
     "structure": 0.9226648307501677,
-    "max_copy": 0.9728772308392607,
+    "max_copy": 0.9818831981056209,
     "max_copy_with": "photographer:lrgb_preview.jpg"
   },
   "copy": {
-    "model:claude-opus-5-5-medium": 0.8969398032201504,
-    "model:gpt-6-2-astra-medium": 0.9717231679086366,
-    "model:gpt-6-2-sol-medium": 0.9686651516558966,
-    "photographer:lrgb_clean.jpg": 0.2863069614416539,
-    "photographer:lrgb_preview.jpg": 0.9728772308392607
+    "model:claude-opus-5-5-medium": 0.9146440537078516,
+    "model:gpt-6-2-astra-medium": 0.9762703252781235,
+    "model:gpt-6-2-sol-medium": 0.9782422205741645,
+    "photographer:lrgb_clean.jpg": 0.4845118228014631,
+    "photographer:lrgb_preview.jpg": 0.9818831981056209
   },
   "others_skipped": {
     "photographer:eagle-nebula1.png": "no_match"
@@ -47,14 +48,16 @@
   ],
   "flags": [],
   "decision": null,
+  "final_sha256": "7549640228a5ad0271bf819b1fbd9663a43f0a6142fc8bf7eea5e7c06e49aba7",
   "thresholds": {
     "min_recall": 0.4,
     "min_precision": 0.4,
     "min_structure": 0.57,
-    "max_copy": 0.99,
+    "max_copy": 0.997,
     "review_copy": 0.985,
-    "max_residual_px": 1.0
+    "max_residual_px": 1.0,
+    "max_scale": 1.25
   },
-  "checked_at": "2026-12-03T19:11:08+00:00",
-  "version": 2
+  "checked_at": "2026-12-04T00:12:05+00:00",
+  "version": 3
 }
