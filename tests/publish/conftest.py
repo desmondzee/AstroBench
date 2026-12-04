@@ -187,5 +187,5 @@ def world(tmp_path):
             fits.PrimaryHDU(frame).writeto(path)
 
     return {"agent_eval": ae, "packed": packed, "targets_toml": targets_toml,
-            "out_data": tmp_path / "site" / "data", "out_media": tmp_path / "site" / "public" / "media",
+            "out_data": tmp_path / "site" / "data", "out_media": tmp_path / "site" / "media",
             "add_model": model, "write_intermediate": write_intermediate, "write_final": write_final}

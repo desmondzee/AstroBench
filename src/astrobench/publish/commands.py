@@ -55,7 +55,7 @@ def _upload(args) -> int:
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser("publish", help="build the website's manifest and media, and upload the media")
+    parser = sub.add_parser("publish", help="build the website's manifest and media (and optionally upload the media)")
     cmds = parser.add_subparsers(dest="publish_cmd", required=True)
 
     p = cmds.add_parser("build", help=f"write site data and web media from agent_eval/ (needs {SALT_ENV})")
@@ -63,15 +63,18 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--packed", default="data/packed", help="packed raw data, for raw previews")
     p.add_argument("--targets-toml", default="data/targets.toml")
     p.add_argument("--out-data", default="site/data")
-    p.add_argument("--out-media", default="site/public/media")
+    p.add_argument("--out-media", default="site/media",
+                   help="private media folder, shipped inside the site's deployment (never under public/)")
     p.add_argument("--redact-file", help="file of literal secrets, one per line, removed from every published "
                    "string (WINDSURF_API_KEY and DEVIN_API_KEY from the environment are always removed)")
     p.add_argument("--force", action="store_true",
                    help="regenerate every derivative, even those newer than their sources")
     p.set_defaults(func=_build)
 
-    p = cmds.add_parser("upload", help="upload new or changed media files to an S3-compatible bucket")
-    p.add_argument("--media", default="site/public/media")
+    p = cmds.add_parser("upload", help="upload new or changed media files to an S3-compatible bucket (not used "
+                        "by the Vercel deploy, where media ships inside the deployment; a bucket would make "
+                        "model-labelled media public)")
+    p.add_argument("--media", default="site/media")
     p.add_argument("--bucket", required=True)
     p.add_argument("--endpoint", required=True, help="S3 API endpoint, e.g. https://<account>.r2.cloudflarestorage.com")
     p.add_argument("--prefix", default="", help="key prefix inside the bucket")

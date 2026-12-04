@@ -623,3 +623,34 @@ def test_build_publishes_a_changed_image_as_review_not_its_old_verdict(world):
     run = _run(manifest, "alpha-medium", "california")
     assert (run["status"], run["reasons"]) == ("review", ["not_checked"])
     assert ("alpha-medium", "california") not in {(v["model"], v["target"]) for v in index.values()}
+
+
+def test_media_defaults_to_the_private_site_media_folder():
+    """Model-labelled media must never be a static asset: it ships in site/media/, served by route handlers."""
+    from astrobench.cli import build_parser
+
+    parser = build_parser()
+    build_args = parser.parse_args(["publish", "build"])
+    upload_args = parser.parse_args(["publish", "upload", "--bucket", "b", "--endpoint", "https://e.invalid"])
+    assert build_args.out_media == "site/media"
+    assert upload_args.media == "site/media"
+
+
+@pytest.mark.parametrize("folder", ["site/public/media", "public", "site/public/x/media"])
+def test_build_refuses_media_under_a_public_folder(world, tmp_path, folder):
+    out_media = tmp_path / folder
+    with pytest.raises(ValueError, match="public"):
+        build(world["agent_eval"], world["packed"], world["out_data"], out_media, SALT,
+              targets_toml=world["targets_toml"])
+    assert not out_media.exists() and not world["out_data"].exists()
+
+
+def test_build_cli_reports_media_under_public_as_an_error(world, monkeypatch, capsys):
+    monkeypatch.setenv("VOTE_ID_SALT", SALT)
+    out_media = world["out_data"].parent / "public" / "media"
+    argv = ["publish", "build", "--agent-eval", str(world["agent_eval"]), "--packed", str(world["packed"]),
+            "--targets-toml", str(world["targets_toml"]), "--out-data", str(world["out_data"]),
+            "--out-media", str(out_media)]
+    assert main(argv) == 1
+    assert "public" in capsys.readouterr().err
+    assert not out_media.exists()

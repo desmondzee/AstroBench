@@ -1,13 +1,15 @@
 """Turn `agent_eval/` results into the site's public manifest, its private vote index and the media files.
 
-Layout under the media root (served from MEDIA_BASE_URL):
-    v/<vote id>.webp, z/<vote id>.webp      vote (2560 px) and zoom (full size) images, pass runs only
-    h/<hero id>.webp                        model-neutral re-encode of a pass run's image (2048 px)
-    runs/<model>/<target>/final.webp        display image (1600 px)
-    runs/<model>/<target>/raw.webp          raw frame stretched and warped into the output's geometry
-    runs/<model>/<target>/i/<n>.webp        up to 40 intermediates (1280 px)
-    runs/<model>/transcript.json            reduced, scrubbed transcript
-    targets/<slug>/raw-<filter>.webp        one stretched raw light per filter
+The media root (default `site/media/`) is private: it ships inside the site's deployment and the site serves
+it through route handlers at `/media/...`, never as static files, because everything under `runs/` names its
+model and must stay hidden from a visitor until they have voted. Layout under the media root:
+    v/<vote id>.webp, z/<vote id>.webp      vote (2560 px) and zoom (full size) images, pass runs only   [anyone]
+    h/<hero id>.webp                        model-neutral re-encode of a pass run's image (2048 px)       [anyone]
+    targets/<slug>/raw-<filter>.webp        one stretched raw light per filter                            [anyone]
+    runs/<model>/<target>/final.webp        display image (1600 px)                                      [after voting]
+    runs/<model>/<target>/raw.webp          raw frame stretched and warped into the output's geometry    [after voting]
+    runs/<model>/<target>/i/<n>.webp        up to 40 intermediates (1280 px)                             [after voting]
+    runs/<model>/transcript.json            reduced, scrubbed transcript                                 [after voting]
 
 A derivative is regenerated only when the fingerprint of its sources (path and content hash) or its
 parameters changed since the last build. The fingerprints live in `<media>/.build-state.json`,
@@ -75,6 +77,14 @@ def check_salt(salt: str | None) -> None:
     if len(salt) < MIN_SALT_LENGTH or len(set(salt)) < MIN_SALT_DISTINCT:
         raise ValueError(f"the vote id salt must be at least {MIN_SALT_LENGTH} characters with at least "
                          f"{MIN_SALT_DISTINCT} distinct ones; generate one with: {SALT_HINT}")
+
+
+def check_media_root(out_media: Path) -> None:
+    """Raise ValueError if `out_media` lies inside a `public` folder, where Next.js would serve every file as a
+    static asset to anyone, model-labelled ones included. The site serves media only through its route handlers."""
+    if "public" in Path(out_media).absolute().parts:
+        raise ValueError(f"refusing to write media under a public/ folder ({out_media}): files there are served "
+                         "to anyone, before they vote; use the private site/media/ (the default)")
 
 
 # --- transcripts ---------------------------------------------------------------------------------------------
@@ -484,6 +494,7 @@ def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt:
     WINDSURF_API_KEY / DEVIN_API_KEY from the environment and the structural scrubber.
     """
     check_salt(salt)
+    check_media_root(out_media)
     exact = load_exact_secrets(redact_file)
     scrubber = Scrubber(exact, cap=TEXT_CAP)  # transcripts: every string capped
     notes_scrubber = Scrubber(exact)  # notes are shown whole

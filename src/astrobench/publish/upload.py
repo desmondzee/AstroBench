@@ -1,4 +1,9 @@
-"""Upload the media tree to an S3-compatible bucket (Cloudflare R2 or S3), sending only new or changed files."""
+"""Upload the media tree to an S3-compatible bucket (Cloudflare R2 or S3), sending only new or changed files.
+
+Not part of the Vercel deploy: there the media folder (`site/media/`) ships inside the deployment and the site
+serves it through route handlers, which keep model-labelled files (`runs/`) hidden until a visitor has voted.
+A bucket serves every object to anyone, so uploading the whole tree would make those files public.
+"""
 import hashlib
 import mimetypes
 from dataclasses import dataclass, field
