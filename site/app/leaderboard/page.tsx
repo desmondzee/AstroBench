@@ -22,7 +22,7 @@ export default function LeaderboardPage({ searchParams }: PageProps<"/leaderboar
       <header className={styles.intro}>
         <h1 className="h1">Leaderboard</h1>
         <p className="body secondary measure">
-          Bradley-Terry ratings from blind pairwise votes. Bars show 95% intervals. Recomputed hourly.
+          Bradley-Terry ratings from blind pairwise votes. Bars show 95% intervals. Recomputed daily.
         </p>
       </header>
       {/* Reads the URL and the database, so it renders per request. */}

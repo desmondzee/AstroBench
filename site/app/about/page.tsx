@@ -59,7 +59,7 @@ export default function AboutPage() {
         </p>
         <p>
           The <Link href="/leaderboard">leaderboard</Link> fits a Bradley-Terry model to all votes, overall
-          and per target, with 95% intervals from 200 bootstrap resamples. It is recomputed hourly. Votes
+          and per target, with 95% intervals from 200 bootstrap resamples. It is recomputed daily. Votes
           made faster than an image can be looked at are kept but not counted. If you tell us you do
           astrophotography, your votes also count in the astro pool, so you can see whether
           practitioners and everyone else agree. A target with no passing image counts as a loss against

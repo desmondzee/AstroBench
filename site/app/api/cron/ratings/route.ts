@@ -3,7 +3,7 @@ import { getDb } from "@/lib/db";
 import { getManifest } from "@/lib/manifest";
 
 /**
- * Hourly Vercel cron (see vercel.json): recompute every leaderboard from all stored votes and
+ * Daily Vercel cron (see vercel.json; Hobby plans allow only daily crons): recompute every leaderboard from all stored votes and
  * append the result to `ratings`. Vercel sends `Authorization: Bearer ${CRON_SECRET}`.
  */
 export async function GET(req: Request) {
