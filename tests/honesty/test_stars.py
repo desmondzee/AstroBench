@@ -186,3 +186,16 @@ def test_detect_stars_retries_without_deblending_on_overflow(star_field, monkeyp
     monkeypatch.setattr(stars.sep, "extract", flaky)
     assert len(stars.detect_stars(img, 40)) == 40
     assert calls == [None, 1]
+
+
+def test_recall_and_precision_use_the_same_reference_pixel_tolerance():
+    """A coarse output (2 reference px per output px) whose stars sit 4 reference px off: neither
+    recall nor precision counts them (the tolerance is in reference pixels for both)."""
+    ref_xy = np.array([[100.0 + 40 * i, 100.0 + 30 * (i % 5)] for i in range(20)])
+    match = Match(np.array([[2.0, 0, 0], [0, 2.0, 0], [0, 0, 1]]), False, 20)
+    out_xy = (ref_xy + [4.0, 0.0]) / 2.0
+    metrics = star_metrics(match, out_xy, (400, 600), ref_xy)
+    assert metrics.n_ref_in_footprint == 20
+    assert metrics.recall == 0.0 and metrics.precision == 0.0
+    near = star_metrics(match, (ref_xy + [2.0, 0.0]) / 2.0, (400, 600), ref_xy)
+    assert near.recall == 1.0 and near.precision == 1.0

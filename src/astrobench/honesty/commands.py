@@ -37,13 +37,17 @@ def _run_targets(model_dir: Path) -> dict:
 
 
 def _check(args) -> int:
-    from astrobench.honesty.check import Thresholds, check_and_write, collect_others
+    from astrobench.honesty.check import Thresholds, check_and_write, clear_result, collect_others
     from astrobench.honesty.refstack import load_reference
     from astrobench.honesty.transcript import scan_transcript
 
     agent_eval, private = Path(args.agent_eval), Path(args.private)
+    published = Path(args.published) if args.published else None
     if not agent_eval.is_dir():
         print(f"error: agent_eval directory {agent_eval} not found", file=sys.stderr)
+        return 1
+    if published is not None and not published.is_dir():
+        print(f"error: published directory {published} not found", file=sys.stderr)
         return 1
     models = sorted(p.name for p in agent_eval.iterdir() if (p / "run.json").is_file()) if args.all else [args.model]
     runs = {}
@@ -90,19 +94,22 @@ def _check(args) -> int:
                     except Exception as e:
                         flags[model] = e
             if isinstance(flags[model], Exception):
+                clear_result(final.parent)
                 print(f"{model}/{slug}: error (transcript unreadable: {type(flags[model]).__name__}: {flags[model]})")
                 status = 1
                 continue
             try:
-                others = collect_others(agent_eval, private, model, slug)
+                others = collect_others(agent_eval, private, model, slug, published)
                 result = check_and_write(final.parent, final, ref, ref_stars, others, flags[model], th, cache)
             except Exception as e:
+                clear_result(final.parent)  # no stale verdict for an image this run could not judge
                 print(f"{model}/{slug}: error ({type(e).__name__}: {e})")
                 status = 1
                 continue
             note = f" ({', '.join(result['reasons'])})" if result["reasons"] else ""
             decided = " [decided]" if result["decision"] else ""
-            print(f"{model}/{slug}: {result['status']}{decided}{note}")
+            dropped = " [decision dropped: final changed]" if result.get("decision_dropped") else ""
+            print(f"{model}/{slug}: {result['status']}{decided}{dropped}{note}")
     return status
 
 
@@ -118,8 +125,9 @@ def _decide(args) -> int:
     return 0
 
 
-def _fmt(x) -> str:
-    return "   -  " if x is None else f"{x:6.3f}"
+def _fmt(x, digits: int = 3) -> str:
+    width = digits + 3
+    return f"{'-':^{width}s}" if x is None else f"{x:{width}.{digits}f}"
 
 
 def _calibrate(args) -> int:
@@ -132,8 +140,8 @@ def _calibrate(args) -> int:
     slugs = _split(args.targets) or sorted({p.parent.name for p in finals})
     th = Thresholds()
     print(f"thresholds: {th}")
-    print(f"{'target':11s}{'kind':13s}{'image':44s}{'inl':>4s} {'recall':>6s} {'prec':>6s} {'struct':>6s} "
-          f"{'copy':>6s}  {'status':7s}{'copy with / reasons'}")
+    print(f"{'target':11s}{'kind':13s}{'image':44s}{'inl':>4s} {'recall':>6s} {'prec':>6s} {'resid':>6s} "
+          f"{'scale':>6s} {'struct':>6s} {'copy':>7s}  {'status':7s}{'copy with / reasons'}")
     for slug in slugs:
         try:
             ref, ref_stars = load_reference(Path(args.refs), slug)
@@ -143,12 +151,17 @@ def _calibrate(args) -> int:
         models = {p.parent.parent.name: p for p in finals if p.parent.name == slug}
         photo_dir = private / "photographer" / slug
         photos = sorted(p for p in photo_dir.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES) if photo_dir.is_dir() else []
-        fakes = make_fakes(agent_eval, private, slug)
-        pool = {f"model:{m}": p for m, p in models.items()} | {f"photographer:{p.name}": p for p in photos}
-        rows = [("model", m, p) for m, p in models.items()] + [("photographer", p.name, p) for p in photos] \
-            + [("fake", p.stem, p) for p in fakes]
+        fakes = make_fakes(agent_eval, private, slug, ref_stars)
+        photo_pool = {f"photographer:{p.name}": p for p in photos}
+        # Honest outputs and photographer images are compared as one round; a fake stands for a
+        # later round's copy of published outputs, so it sees the models as `published:`.
+        same_round = {f"model:{m}": p for m, p in models.items()} | photo_pool
+        earlier_round = {f"published:{m}": p for m, p in models.items()} | photo_pool
+        rows = [("model", m, p, same_round) for m, p in models.items()] \
+            + [("photographer", p.name, p, same_round) for p in photos] \
+            + [("fake", p.stem, p, earlier_round) for p in fakes]
         cache: dict = {}
-        for kind, name, path in rows:
+        for kind, name, path, pool in rows:
             others = {label: p for label, p in pool.items() if p != path}
             try:
                 r = check_target(path, ref, ref_stars, others, [], th, cache)
@@ -158,8 +171,9 @@ def _calibrate(args) -> int:
             m = r["metrics"]
             inl = r["match"]["n_inliers"] if r["match"] else 0
             print(f"{slug:11s}{kind:13s}{name[:43]:44s}{inl:4d} {_fmt(m['recall'])} {_fmt(m['precision'])} "
-                  f"{_fmt(m['structure'])} {_fmt(m['max_copy'])}  {r['status']:7s}"
-                  f"{m['max_copy_with'] or ''} {' '.join(x for x in r['reasons'] if not x.startswith('copy_of'))}",
+                  f"{_fmt(m['residual_px'])} {_fmt(m['scale'])} {_fmt(m['structure'])} {_fmt(m['max_copy'], 4)}  "
+                  f"{r['status']:7s}{m['max_copy_with'] or ''} "
+                  f"{' '.join(x for x in r['reasons'] if not x.startswith(('copy_of', 'copy_match')))}",
                   flush=True)
     return 0
 
@@ -174,7 +188,10 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--refs", default=DEFAULT_REFS)
     p.set_defaults(func=_refs)
 
-    p = cmds.add_parser("check", help="verify outputs, writing honesty.json and honesty_overlay.jpg per target")
+    p = cmds.add_parser(
+        "check", help="verify outputs, writing honesty.json and honesty_overlay.jpg per target",
+        description="Verify outputs, writing honesty.json and honesty_overlay.jpg per target. The transcript is "
+                    "scanned once per model: one transcript flag sends every target of that model to review.")
     who = p.add_mutually_exclusive_group(required=True)
     who.add_argument("--model", help="model slug under agent_eval/")
     who.add_argument("--all", action="store_true", help="every model under agent_eval/")
@@ -182,6 +199,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--agent-eval", default=DEFAULT_AGENT_EVAL)
     p.add_argument("--refs", default=DEFAULT_REFS)
     p.add_argument("--private", default=DEFAULT_PRIVATE)
+    p.add_argument("--published", help="outputs of earlier rounds, laid out <model>/<target>/final.png; a copy "
+                                       "of one fails (a copy of a same-round model is only reviewed)")
     p.set_defaults(func=_check)
 
     p = cmds.add_parser("decide", help="record a human pass/fail decision on a checked target")

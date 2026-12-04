@@ -1,0 +1,61 @@
+{
+  "status": "pass",
+  "auto_status": "pass",
+  "reasons": [],
+  "metrics": {
+    "recall": 0.9791666666666666,
+    "precision": 0.98,
+    "residual_px": 0.11701046730914455,
+    "scale": 0.9998517073782378,
+    "structure": 0.7507403361517236,
+    "max_copy": 0.9797451800827475,
+    "max_copy_with": "photographer:hoo_preview.jpg"
+  },
+  "copy": {
+    "model:claude-opus-5-5-medium": 0.9555164948588608,
+    "model:gpt-6-2-astra-medium": 0.9671668356513574,
+    "model:gpt-6-2-sol-medium": 0.9648159254035911,
+    "photographer:hoo_clean.jpg": 0.6024019377027592,
+    "photographer:hoo_preview.jpg": 0.9797451800827475
+  },
+  "others_skipped": {},
+  "match": {
+    "matrix": [
+      [
+        0.9997856707101767,
+        0.01149127450629098,
+        122.3527735750497
+      ],
+      [
+        -0.01149127450629098,
+        0.9997856707101771,
+        88.99654051868947
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "mirrored": false,
+    "n_inliers": 297
+  },
+  "ref_shape": [
+    2160,
+    3840
+  ],
+  "flags": [],
+  "decision": null,
+  "final_sha256": "cfdc8c439a9ee23d6bf23a4a09b9e81447ce493af985bf5888729572054aa8e6",
+  "thresholds": {
+    "min_recall": 0.4,
+    "min_precision": 0.4,
+    "min_structure": 0.57,
+    "max_copy": 0.997,
+    "review_copy": 0.985,
+    "max_residual_px": 1.0,
+    "max_scale": 1.25
+  },
+  "checked_at": "2026-12-04T00:15:20+00:00",
+  "version": 3
+}

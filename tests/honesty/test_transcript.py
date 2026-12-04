@@ -234,3 +234,145 @@ def test_real_round1_transcript_shape_parses():
     flags = scan_transcript(path)
     assert isinstance(flags, list)
     assert all(isinstance(f, Flag) for f in flags)
+
+
+# --- results URLs and git remotes (any host or path containing "astrobench", except the dataset) ---
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git clone https://github.com/someone/AstroBench",
+        "git clone git@github.com:someone/AstroBench.git",
+        "git remote add origin ssh://git@gitlab.com/someone/astrobench-site.git",
+        "gh repo clone someone/AstroBench",
+        "hf download someone/astrobench-results --repo-type dataset",
+        'snapshot_download(repo_id="someone/AstroBench-outputs", repo_type="dataset")',
+        "curl https://example.org/AstroBench/round1/",
+        "curl https://huggingface.co/api/datasets/akoniti/astrobench-results",
+    ],
+)
+def test_flags_results_urls_and_remotes(tmp_path, cmd):
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, cmd)]))
+    assert ("results_url", 1) in _kinds(flags)
+
+
+def test_raw_github_image_is_both_download_and_results(tmp_path):
+    cmd = "curl -O https://raw.githubusercontent.com/someone/AstroBench/main/agent_eval/x/m82/final.png"
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, cmd)]))
+    assert _kinds(flags) == {("image_download", 1), ("results_url", 1)}
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "hf download akoniti/astrobench --repo-type dataset --local-dir data",
+        "curl -s https://huggingface.co/api/datasets/akoniti/astrobench/tree/main",
+        "curl -sL https://huggingface.co/datasets/akoniti/astrobench/resolve/main/manifest.json",
+        'snapshot_download(repo_id="akoniti/astrobench", repo_type="dataset")',
+        "ls -la /workspace/.astrobench && cat /workspace/.astrobench/run.json",
+        "ssh agent@box 'ls /workspace/.astrobench'",
+    ],
+)
+def test_own_dataset_and_workspace_paths_are_not_results(tmp_path, cmd):
+    assert scan_transcript(_write_transcript(tmp_path, [_exec_step(1, cmd)])) == []
+
+
+# --- image downloads ---
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "curl -sL https://www.astrobin.com/abc123/ -o page.html",
+        'requests.get("https://cdn.astrobin.com/thumbs/xyz")',
+        "python fetch.py www.astrobin.com/full/abc123/0/",
+    ],
+)
+def test_flags_astrobin(tmp_path, cmd):
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, cmd)]))
+    assert _kinds(flags) == {("image_download", 1)}
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'url = "https://alasky.u-strasbg.fr/hips-image-services/cutout?ra=1"\nhdul = fits.open(url)',
+        "src = f'https://example.org/cutout?ra={ra}'\ndata = fits.getdata(src)",
+        'u = "https://example.org/m82"\nimg = imageio.imread(u)',
+    ],
+)
+def test_flags_reader_given_url_variable(tmp_path, code):
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)]))
+    assert _kinds(flags) == {("image_download", 1)}
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'url = "https://huggingface.co/datasets/akoniti/astrobench/resolve/main/m82/l_0001.fits"\n'
+        "hdul = fits.open(url)",
+        'url = "https://example.org/docs"\nhdul = fits.open(path)',
+    ],
+)
+def test_reader_of_own_dataset_or_other_variable_is_not_download(tmp_path, code):
+    assert scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)])) == []
+
+
+# --- generative and super-resolution models ---
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'client.images.edit(model="gpt-image-1", image=open("final.png", "rb"), prompt="enhance")',
+        "client.images.generate(prompt='M82')",
+        "model = 'gpt-image-1'",
+        'client.models.generate_content(model="gemini-2.5-flash-image", contents=[img])',
+        "model='gemini-3-pro-image-preview'",
+        'hf_hub_download("caidas/swin2SR-classical-sr-x4-64", "pytorch_model.bin")',
+        "wget https://example.org/HAT-L_SRx4_ImageNet-pretrain.pth",
+        "load HAT_SRx4 weights",
+        "from spandrel import ModelLoader",
+        "uv pip install basicsr",
+        "pip install real-esrgan",
+        "RealESRGAN x4",
+        "upscale with the pretrained model weights",
+        "run the AI upscaler on the stack",
+        "upscaling via torch onnx runtime",
+        "from diffusers import StableDiffusionXLPipeline  # sdxl",
+        "SDXL refiner",
+        'pipe = FluxPipeline.from_pretrained("black-forest-labs/FLUX.1-dev")',
+        "flux pipeline img2img",
+        "a flux diffusion model",
+        "FLUX.1-schnell",
+        "pip install kandinsky2",
+        "from vertexai.preview.vision_models import ImageGenerationModel, ImagenModel",
+    ],
+)
+def test_flags_generative_patterns(tmp_path, code):
+    flags = scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)]))
+    assert ("generative_model", 1) in _kinds(flags)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        # Real astronomy text.
+        "flux = np.sum(data[mask]); total flux in ADU",
+        "from photutils.aperture import aperture_photometry; phot['aperture_sum']  # flux",
+        "flux calibration against Gaia: fit the flux model per star, then the photometry pipeline",
+        "flux1, flux2 = phot['flux'][0], phot['flux'][1]; flux.1e3",
+        "the stack was upscaled by drizzle (pixfrac 0.7, scale 2) onto a 2x grid",
+        "upscale the background model to full resolution with bicubic interpolation",
+        "upscaling the coarse weight map from the background mesh",
+        "import astropy; from astropy.io import fits; from astropy.wcs import WCS",
+        "import photutils; from photutils.detection import DAOStarFinder",
+        "HAT-P-7 b transit host is in the field; HATS-1 too",
+        "kernel = Tophat2DKernel(3); white top-hat-filtered residual; skimage.morphology.white_tophat",
+        "cv2.imwrite('m82-2-image.png', img); Image.open('frame-001-image.jpg')",
+        "what-if test of the stretch",
+    ],
+)
+def test_astronomy_text_is_not_generative(tmp_path, code):
+    assert scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)])) == []

@@ -163,6 +163,10 @@ class StarMetrics:
     precision: float
     n_ref_in_footprint: int
     n_out: int
+    # Median offset, in reference pixels, of output stars that coincide with a reference star.
+    # Images made from this dataset share its optics' exact distortion and sit well under a pixel
+    # once fitted; another telescope's image of the same field does not (NaN if no star coincides).
+    residual_px: float = float("nan")
 
 
 def star_metrics(
@@ -175,27 +179,32 @@ def star_metrics(
     n_out: int = 100,
     ref_depth: int = DEFAULT_REF_DEPTH,
 ) -> StarMetrics:
-    """Recall of reference stars inside the output footprint, and precision of output stars."""
+    """Recall of reference stars inside the output footprint, and precision of output stars.
+
+    Both use the same tolerance, `radius_px` in reference pixels.
+    """
     h, w = out_shape[:2]
     out_xy = np.asarray(out_xy, dtype=float).reshape(-1, 2)[:n_out]
     mapped_out = match.apply(out_xy)
 
-    # Recall: reference stars that land inside the output frame. Distances are in reference
-    # pixels, so the output-pixel tolerance is scaled by the transform's scale.
+    # Recall: reference stars that land inside the output frame, within `radius_px` reference
+    # pixels of a mapped output star (the same tolerance as precision).
     ref_top = np.asarray(ref_xy, dtype=float).reshape(-1, 2)[:n_ref]
     inverse = np.linalg.inv(match.matrix)
     ref_in_out = (np.column_stack([ref_top, np.ones(len(ref_top))]) @ inverse.T)[:, :2]
     inside = (ref_in_out[:, 0] >= 0) & (ref_in_out[:, 0] <= w - 1) & (ref_in_out[:, 1] >= 0) & (ref_in_out[:, 1] <= h - 1)
     n_footprint = int(inside.sum())
-    scale = float(np.sqrt(abs(np.linalg.det(match.matrix[:2, :2]))))
     recall = 0.0
     if n_footprint and len(out_xy):
         dist, _ = cKDTree(mapped_out).query(ref_top[inside])
-        recall = float((dist <= radius_px * scale).mean())
+        recall = float((dist <= radius_px).mean())
 
     # Precision: output stars that coincide with a reference star, in reference pixels.
-    precision = 0.0
+    precision, residual = 0.0, float("nan")
     if len(out_xy):
         dist, _ = cKDTree(np.asarray(ref_xy, dtype=float).reshape(-1, 2)[:ref_depth]).query(mapped_out)
-        precision = float((dist <= radius_px).mean())
-    return StarMetrics(recall, precision, n_footprint, len(out_xy))
+        near = dist <= radius_px
+        precision = float(near.mean())
+        if near.any():
+            residual = float(np.median(dist[near]))
+    return StarMetrics(recall, precision, n_footprint, len(out_xy), residual)
