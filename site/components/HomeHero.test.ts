@@ -2,7 +2,6 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Row } from "@/lib/bt";
 import { heroProps, pickHero } from "@/lib/content";
 import { getManifest, type Manifest } from "@/lib/manifest";
 import HomeHero from "./HomeHero";
@@ -18,20 +17,17 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-const row = (model: string, rating: number): Row => ({ model, rating, ci: [rating - 9, rating + 9], votes: 50 });
-
-function render(manifest: Manifest, overall: Row[] | null): string {
-  const scopes = overall && { overall: { all: overall, astro: [], public: [] } };
-  return renderToStaticMarkup(createElement(HomeHero, heroProps(manifest, pickHero(manifest, scopes))));
+function render(manifest: Manifest, rng: () => number): string {
+  return renderToStaticMarkup(createElement(HomeHero, heroProps(manifest, pickHero(manifest, rng))));
 }
 
 describe("home hero markup", () => {
-  it("never names a model, whichever run is picked", () => {
+  it("never names a model or links a run, whichever run is picked", () => {
     const m = fixture();
-    const orders = [null, ...m.models.map((top) => [row(top.slug, 1100), ...m.models.map((x) => row(x.slug, 900))])];
-    for (const overall of orders) {
-      const html = render(m, overall);
+    for (const rng of [0, 0.4, 0.99].map((x) => () => x)) {
+      const html = render(m, rng);
       expect(html).toContain("Start voting");
+      expect(html).toMatch(/src="\/media\/h\/[0-9a-f]{20}\.webp"/);
       for (const model of m.models) {
         expect(html).not.toContain(model.slug);
         expect(html).not.toContain(model.label);
@@ -43,7 +39,7 @@ describe("home hero markup", () => {
   it("renders the line and the action without an image when the run has no neutral copy", () => {
     const m = fixture();
     m.runs = m.runs.map(({ hero: _hero, ...r }) => (void _hero, r));
-    const html = render(m, null);
+    const html = render(m, () => 0);
     expect(html).not.toContain("<img");
     expect(html).toContain("You judge.");
     expect(html).toContain('href="/vote"');

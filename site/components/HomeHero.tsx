@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element -- hero derivatives are pre-sized WebP on the media host */
+/* eslint-disable @next/next/no-img-element -- hero derivatives are pre-sized WebP from the media route */
 import Link from "next/link";
 import type { HeroProps } from "@/lib/content";
 import styles from "./HomeHero.module.css";

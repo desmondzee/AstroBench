@@ -1,4 +1,4 @@
-import type { RatingsPayload, Row } from "./bt";
+import type { Row } from "./bt";
 import { shortName } from "./format";
 import type { Manifest, ModelInfo, Run, RunStatus } from "./manifest";
 import { mediaUrl } from "./media";
@@ -14,19 +14,12 @@ function rankedRows(rows: Row[] | null): Row[] {
 }
 
 /**
- * The home hero: the top-rated passing image. Takes the top model overall (all voters) that has a
- * passing image, then its passing run on the target where that model rates highest (ties and
- * unrated targets keep manifest order). Before ratings exist, the first passing run.
+ * The home hero: a passing run with a model-neutral hero copy, chosen at random and never by rating, so
+ * the home page ties the image to no model and no rank. Null when no run qualifies.
  */
-export function pickHero(manifest: Manifest, scopes: RatingsPayload["scopes"] | null): Run | null {
-  const passing = passingRuns(manifest);
-  const targetRating = (run: Run) =>
-    scopes?.[run.target]?.all?.find((r) => r.model === run.model)?.rating ?? -Infinity;
-  for (const { model } of rankedRows(scopes?.overall?.all ?? null)) {
-    const runs = passing.filter((r) => r.model === model);
-    if (runs.length > 0) return runs.reduce((best, r) => (targetRating(r) > targetRating(best) ? r : best));
-  }
-  return passing[0] ?? null;
+export function pickHero(manifest: Manifest, rng: () => number = Math.random): Run | null {
+  const candidates = passingRuns(manifest).filter((r) => r.hero);
+  return candidates.length > 0 ? candidates[Math.floor(rng() * candidates.length)] : null;
 }
 
 export interface HeroProps {
