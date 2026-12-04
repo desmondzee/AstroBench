@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from astrobench.honesty.check import verdict_is_current
 from astrobench.honesty.images import load_rgb
 from astrobench.honesty.refstack import filter_dirs, first_light, prepare_frame
 from astrobench.honesty.stars import Match
@@ -188,6 +189,10 @@ def run_status(info: dict | None, final: Path, honesty: dict | None) -> tuple[st
     if run_state != "ok" or not final.is_file():
         return "missing", [], None
     if honesty is None:
+        return "review", ["not_checked"], None
+    if not verdict_is_current(final.parent, final):
+        # Written by an older check, or for a different image: never publish it, and never carry a human
+        # decision over to an image it was not made about.
         return "review", ["not_checked"], None
     status = honesty.get("status")
     if status not in HONESTY_STATUSES:

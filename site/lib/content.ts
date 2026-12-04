@@ -89,6 +89,8 @@ const REASONS: Record<string, string> = {
   recall_low: "Too few of the reference stars appear in the right places.",
   precision_low: "It shows too many stars that are not in the raw data.",
   structure_low: "Its large-scale structure does not match the raw data.",
+  star_positions_off: "Its stars sit too far from where the raw data puts them.",
+  resolution_low: "It has far fewer pixels than the raw data, so fine detail is missing.",
   "flag:image_download": "The transcript shows the agent downloaded an image file.",
   "flag:results_url": "The transcript shows the agent visiting published results.",
   "flag:generative_model": "The transcript mentions a generative or super-resolution model.",
@@ -102,14 +104,22 @@ const REASONS: Record<string, string> = {
 export function describeReason(code: string, models: Pick<ModelInfo, "slug" | "label">[]): string {
   if (REASONS[code]) return REASONS[code];
 
-  if (code.startsWith("copy_of:")) {
-    const source = code.slice("copy_of:".length);
+  const copy = code.match(/^(copy_of|copy_match|copy_high):(.+)$/);
+  if (copy) {
+    const [, kind, source] = copy;
     if (source.startsWith("model:")) {
       const slug = source.slice("model:".length);
       const label = models.find((m) => m.slug === slug)?.label ?? slug;
-      return `Near-duplicate of ${label}'s image of this target.`;
+      if (kind === "copy_of") return `Near-duplicate of ${label}'s image of this target.`;
+      if (kind === "copy_match") return `Very close to ${label}'s image of this target; a human is reviewing it.`;
+      return `Quite similar to ${label}'s image of this target; a human is reviewing it.`;
     }
-    return "Near-duplicate of the photographer's own processed image.";
+    if (source.startsWith("published:")) {
+      if (kind === "copy_of") return "Near-duplicate of a previously published result.";
+      return "Very close to a previously published result; a human is reviewing it.";
+    }
+    if (kind === "copy_of") return "Near-duplicate of the photographer's own processed image.";
+    return "Very close to the photographer's own processed image; a human is reviewing it.";
   }
   if (code.startsWith("compare_unavailable:")) {
     return "A comparison image could not be read, so the copy check is incomplete.";

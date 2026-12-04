@@ -6,6 +6,8 @@ import png
 import pytest
 from astropy.io import fits
 
+from astrobench.honesty.check import VERSION, sha256_file
+
 MODELS_TOML = """
 [models.alpha-medium]
 devin_model = "alpha-medium"
@@ -157,8 +159,11 @@ def world(tmp_path):
             if status == "ok":
                 write_final(d / target / "final.png", seed=len(slug) * 10 + i)
                 (d / target / "notes.md").write_text(f"# {slug} {target}\n\nStacked and stretched.\n")
-            if target in honesty_by_target and honesty_by_target[target] is not None:
-                (d / target / "honesty.json").write_text(json.dumps(honesty_by_target[target]))
+            verdict = honesty_by_target.get(target)
+            if verdict is not None:
+                if status == "ok":  # a current verdict: written by this check version for exactly this image
+                    verdict = {"version": VERSION, "final_sha256": sha256_file(d / target / "final.png"), **verdict}
+                (d / target / "honesty.json").write_text(json.dumps(verdict))
 
     model("alpha-medium", {"california": "ok", "eagle": "ok"}, {
         "california": honesty("pass"),

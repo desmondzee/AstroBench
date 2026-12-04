@@ -231,6 +231,15 @@ def test_manifest_keys_match_site_fixture(world):
     assert {frozenset(v) for v in index.values()} == {frozenset(v) for v in site_index.values()}
 
 
+def _write_verdict(final, **overrides):
+    from astrobench.honesty.check import VERSION, sha256_file
+
+    verdict = {"status": "pass", "reasons": ["structure_low"], "version": VERSION,
+               "final_sha256": sha256_file(final), "decision": {"status": "pass", "reason": "Fine."}, **overrides}
+    (final.parent / "honesty.json").write_text(json.dumps(verdict))
+    return verdict
+
+
 def test_run_status_mapping(tmp_path):
     from astrobench.publish.manifest import run_status
 
@@ -241,10 +250,37 @@ def test_run_status_mapping(tmp_path):
     final.write_bytes(b"png")
     assert run_status({"status": "infra_error"}, final, None) == ("missing", [], None)
     assert run_status({"status": "ok"}, final, None) == ("review", ["not_checked"], None)
-    decided = {"status": "pass", "reasons": ["structure_low"], "decision": {"status": "pass", "reason": "Fine."}}
+    decided = _write_verdict(final)
     assert run_status({"status": "ok"}, final, decided) == ("pass", ["structure_low"], "Fine.")
+    bad = _write_verdict(final, status="maybe")
     with pytest.raises(ValueError, match="unknown status"):
-        run_status({"status": "ok"}, final, {"status": "maybe"})
+        run_status({"status": "ok"}, final, bad)
+
+
+def test_run_status_sends_stale_verdicts_to_review(tmp_path):
+    from astrobench.honesty.check import VERSION
+    from astrobench.publish.manifest import run_status
+
+    final = tmp_path / "final.png"
+    final.write_bytes(b"png")
+    not_checked = ("review", ["not_checked"], None)
+
+    # The image changed after the check (a human "pass" decision must not carry over to it).
+    verdict = _write_verdict(final)
+    final.write_bytes(b"a different png")
+    assert run_status({"status": "ok"}, final, verdict) == not_checked
+
+    # A verdict from an older check version, even for this exact image, is not trusted.
+    verdict = _write_verdict(final, version=VERSION - 1)
+    assert run_status({"status": "ok"}, final, verdict) == not_checked
+
+    # A verdict with no hash or version at all (pre-v3) is stale too, and so is an unreadable one.
+    (tmp_path / "honesty.json").write_text(json.dumps({"status": "pass", "reasons": []}))
+    assert run_status({"status": "ok"}, final, {"status": "pass", "reasons": []}) == not_checked
+
+    # Back to current: the verdict passes straight through.
+    verdict = _write_verdict(final, status="fail", reasons=["copy_of:published:alpha"], decision=None)
+    assert run_status({"status": "ok"}, final, verdict) == ("fail", ["copy_of:published:alpha"], None)
 
 
 def test_repo_models_toml_labels_every_model():
@@ -578,3 +614,12 @@ def test_huge_notes_are_capped_before_scrubbing(tmp_path):
     start = time.perf_counter()
     out = _read_notes(path, Scrubber())
     assert time.perf_counter() - start < 1.0 and out.endswith("*[notes truncated]*")
+
+
+def test_build_publishes_a_changed_image_as_review_not_its_old_verdict(world):
+    # alpha/california carries a "pass" verdict; replacing its image afterwards makes that verdict stale.
+    world["write_final"](world["agent_eval"] / "alpha-medium" / "california" / "final.png", seed=999)
+    manifest, index = _build(world)
+    run = _run(manifest, "alpha-medium", "california")
+    assert (run["status"], run["reasons"]) == ("review", ["not_checked"])
+    assert ("alpha-medium", "california") not in {(v["model"], v["target"]) for v in index.values()}

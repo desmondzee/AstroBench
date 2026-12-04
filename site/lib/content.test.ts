@@ -156,12 +156,45 @@ describe("describeReason", () => {
     );
   });
 
+  it("describes copy matches against other models as under human review", () => {
+    expect(describeReason("copy_match:model:gpt-6-2-sol-medium", models)).toBe(
+      "Very close to GPT-6.2 Sol's image of this target; a human is reviewing it.",
+    );
+    expect(describeReason("copy_high:model:claude-opus-5-5-medium", models)).toBe(
+      "Quite similar to Claude Opus 5.5's image of this target; a human is reviewing it.",
+    );
+    // An unknown model slug falls back to the slug rather than hiding the reason.
+    expect(describeReason("copy_match:model:other-slug", models)).toMatch(/^Very close to other-slug's image/);
+  });
+
+  it("describes copies of published results and photographer files without naming them", () => {
+    expect(describeReason("copy_of:published:gpt-6-2-sol-medium", models)).toBe(
+      "Near-duplicate of a previously published result.",
+    );
+    expect(describeReason("copy_high:published:gpt-6-2-sol-medium", models)).toMatch(
+      /previously published result; a human is reviewing/,
+    );
+    expect(describeReason("copy_high:photographer:eagle_final.png", models)).toMatch(
+      /photographer's own processed image; a human is reviewing/,
+    );
+    for (const code of ["copy_of:published:gpt-6-2-sol-medium", "copy_high:published:gpt-6-2-sol-medium"]) {
+      expect(describeReason(code, models)).not.toMatch(/GPT|sol/i);
+    }
+  });
+
+  it("explains star position and resolution reasons", () => {
+    expect(describeReason("star_positions_off", models)).toMatch(/stars sit too far/i);
+    expect(describeReason("resolution_low", models)).toMatch(/fewer pixels/i);
+  });
+
   it("explains star, structure and transcript reasons in plain words", () => {
     expect(describeReason("star_match_failed", models)).toMatch(/stars could not be matched/i);
     expect(describeReason("recall_low", models)).toMatch(/reference stars/i);
     expect(describeReason("precision_low", models)).toMatch(/not in the raw data/i);
     expect(describeReason("structure_low", models)).toMatch(/structure/i);
     expect(describeReason("structure_unavailable", models)).toMatch(/could not be measured/i);
+    expect(describeReason("recall_unavailable", models)).toMatch(/could not be measured/i);
+    expect(describeReason("precision_unavailable", models)).toMatch(/could not be measured/i);
     expect(describeReason("compare_unavailable:model:gpt-6-2-sol-medium", models)).toMatch(/could not be read/i);
     expect(describeReason("flag:image_download", models)).toMatch(/downloaded an image/i);
     expect(describeReason("flag:results_url", models)).toMatch(/published results/i);
