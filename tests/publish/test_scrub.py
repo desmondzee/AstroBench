@@ -501,3 +501,288 @@ def test_adversarial_inputs_are_linear(case):
         if isinstance(value, str):
             scrubber.value(["mysql", value, "curl", value])
         assert time.perf_counter() - start < 1.0, case
+
+
+# --- fix round 5: every finding of the round-4 re-review (task-1-review-r4.md), plus variants ----------------
+
+R5_LEAKS = {
+    # C1. a quoted DB password holding `;` `&` `|` (or an escaped quote) is consumed whole
+    "C1 ; dquoted": 'mysql -u root -p"Tr0ub;hunter2xx" db',
+    "C1 & squoted": "mysql -u root -p'Tr0ub&hunter2xx' db",
+    "C1 | squoted": "mysql -u root -p'Tr0ub|hunter2xx' db",
+    "C1 docker exec": 'sudo docker exec db mysql -uroot -p"Xy7;hunter2xx" -e "show databases"',
+    "C1 bash -c list": ["bash", "-c", 'mysql -p"a;hunter2xx"'],
+    "C1 bash -c list as text": '["bash","-c","mysql -p\\"a;hunter2xx\\""]',
+    "C1 mongosh spaced": 'mongosh -u admin -p "a&hunter2xx"',
+    "C1 spaced squoted": "mysql -u root -p 'Tr0ub;hunter2xx' db",
+    "C1 escaped dquote inside": 'mysql -p"a\\";hunter2xx" db',
+    "C1 shell concatenation": "mysql -p'a'\\''b;hunter2xx' db",
+    "C1 mixed quotes": "mysql -p\"a\"'b;hunter2xx' db",
+    "C1 escaped separator": "mysql -pa\\;hunter2xx db",
+    "C1 unclosed quote": 'mysql -p"Tr0ub;hunter2xx',
+    "C1 line continuation": "mysql -u root \\\n  -phunter2xx db",
+    "C1 bash -c string": "bash -c \"mysql -p'a;hunter2xx' db\"",
+    "C1 --password dquoted": 'mysql --password="a;hunter2xx" db',
+    "C1 --password squoted spaced": "mysql --password 'a&hunter2xx' db",
+    "C1 sshpass": "sshpass -p 'a;hunter2xx' ssh h",
+    "C1 docker login": 'docker login -u a -p "a|hunter2xx" r.example.org',
+    "C1 redis-cli": "redis-cli -a 'a;hunter2xx' ping",
+    "C1 curl -u squoted": "curl -u 'admin:a;hunter2xx' http://x",
+    "C1 curl -u dquoted": 'curl -u "admin:a&hunter2xx" http://x',
+    "C1 JSON escaped in text": '{"cmd": "mysql -p\\"a;hunter2xx\\" db", "x": [',
+    # I2. the whole mysql* / mariadb* / mongo* / pg_* family
+    "I2 mongoexport": "mongoexport -u admin -p hunter2xx --db x",
+    "I2 mongoimport": "mongoimport --username admin -p hunter2xx",
+    "I2 mariadb-dump": "mariadb-dump -u root -phunter2xx db",
+    "I2 mysqlimport": "mysqlimport -u root -phunter2xx db f.csv",
+    "I2 mysqlsh": "mysqlsh -u root -phunter2xx",
+    "I2 mongoexport list": ["mongoexport", "-u", "a", "-p", PW],
+    "I2 mariadb-dump list": ["mariadb-dump", "-p" + PW],
+    "I2 mongostat": "mongostat -u a -p hunter2xx",
+    "I2 mongofiles": "mongofiles -p hunter2xx list",
+    "I2 mariadb-admin": "mariadb-admin -phunter2xx status",
+    "I2 mysqlcheck": "mysqlcheck -u root -phunter2xx --all-databases",
+    "I2 mysqlpump": "mysqlpump -phunter2xx db",
+    "I2 pg_restore": "pg_restore -p hunter2xx -d db x.dump",
+    "I2 mysql.exe": "C:\\tools\\mysql.exe -u root -phunter2xx",
+    "I2 mariadb-dump.exe list": ["mariadb-dump.exe", "-p" + PW],
+    "I2 mysqlsh path list": ["/opt/bin/mysqlsh", "-p", PW],
+    "I2 cqlsh": "cqlsh -u a -p hunter2xx host",
+    "I2 sqlcmd": "sqlcmd -S host -U sa -P hunter2xx",
+    "I2 sqlcmd list": ["sqlcmd", "-U", "sa", "-P", PW],
+    "I2 python repr": "Command '['mongoexport', '-p', 'hunter2xx']' returned 1",
+    # I3. password flags on other clients
+    "I3 sshpass": "sshpass -p 'hunter2xx' ssh user@host",
+    "I3 sshpass glued": "sshpass -phunter2xx ssh host",
+    "I3 sshpass list": ["sshpass", "-p", PW, "ssh", "h"],
+    "I3 docker login": "docker login -u admin -p hunter2xx registry.example.org",
+    "I3 docker login list": ["docker", "login", "-u", "admin", "-p", PW, "registry.example.org"],
+    "I3 docker login --password": "docker login --password hunter2xx registry.example.org",
+    "I3 docker login --password list": ["docker", "login", "--password", PW],
+    "I3 podman login": "podman login -u a -p hunter2xx quay.io",
+    "I3 helm registry login": "helm registry login r.example.org -u a -p hunter2xx",
+    "I3 sudo docker login list": ["sudo", "docker", "login", "-phunter2xx"],
+    "I3 redis-cli": "redis-cli -h host -a hunter2xx ping",
+    "I3 redis-cli list": ["redis-cli", "-h", "host", "-a", PW, "ping"],
+    "I3 curl -U": "curl -x proxy:3128 -U admin:hunter2xx http://x",
+    "I3 curl --proxy-user": "curl --proxy-user admin:hunter2xx http://x",
+    "I3 curl --proxy-user=": "curl --proxy-user=admin:hunter2xx http://x",
+    "I3 curl -U list": ["curl", "-x", "p:3128", "-U", "admin:" + PW, "http://x"],
+    "I3 curl --proxy-user list": ["curl", "--proxy-user", "admin:" + PW, "http://x"],
+    "I3 curl --proxy-user= list": ["curl", "--proxy-user=admin:" + PW],
+    "I3 httpie -a": "http -a admin:hunter2xx example.org",
+    "I3 httpie -a list": ["http", "-a", "admin:" + PW, "example.org"],
+    "I3 httpie https --auth": "https --auth admin:hunter2xx example.org",
+    "I3 xh -a": "xh -a admin:hunter2xx example.org",
+    "I3 httpie glued list": ["http", "-aadmin:" + PW, "example.org"],
+    "I3 curl.exe list": ["curl.exe", "-u", "admin:" + PW, "http://x"],
+    "I3 curl.exe": "curl.exe -u admin:hunter2xx http://x",
+    "I3 7z": "7z x data.7z -phunter2xx",
+    "I3 unzip -P": "unzip -P hunter2xx data.zip",
+    "I3 plink -pw": "plink -pw hunter2xx user@host",
+    # I4. line-numbered file views (Read tool `N→`, cat -n, grep -n, diff)
+    "I4 read yaml block": "     1→db:\n     2→  password: |\n     3→    hunter2xx",
+    "I4 cat -n yaml block": "     1\tdb:\n     2\t  password: |\n     3\t    hunter2xx",
+    "I4 read yaml parent": "     1→auth:\n     2→  user: a\n     3→  p: hunter2xx",
+    "I4 read pretty JSON": '     2→  "auth": {\n     3→    "user": "a",\n     4→    "pw": "hunter2xx"',
+    "I4 read name/value yaml": "     1→env:\n     2→- name: DB_PASSWORD\n     3→  value: hunter2xx",
+    "I4 read name/value JSON": '     7→  {"name": "DB_PASSWORD",\n     8→   "value": "hunter2xx"}',
+    "I4 grep -n": "config.yml:2:password: |\nconfig.yml:3:  hunter2xx",
+    "I4 grep -n context": "config.yml:2:password: |\nconfig.yml-3-  hunter2xx",
+    "I4 grep -n one file": "2:password: |\n3:  hunter2xx",
+    "I4 diff +": "+password: |\n+  hunter2xx",
+    "I4 diff -": "-password: |\n-  hunter2xx",
+    "I4 diff context then +": " password: |\n+  hunter2xx",
+    "I4 read argv over lines": '     1→cmd = [\n     2→    "mysql",\n     3→    "-p",\n     4→    "hunter2xx",\n     5→]',
+    "I4 read crlf": "     1→db:\r\n     2→  password: |\r\n     3→    hunter2xx\r\n",
+    "I4 read widths": "     9→auth:\n    10→  password: |\n    11→    hunter2xx",
+    "I4 read netrc": "     1→machine x\n     2→  login me\n     3→  password hunter2xx",
+    "I4 editor view": "  1 | db:\n  2 |   password: |\n  3 |     hunter2xx",
+    "I4 less -N view": "      1 db:\n      2   password: |\n      3     hunter2xx",
+    "I4 read mysql continuation": "     3→mysql -u root \\\n     4→  -phunter2xx db",
+    # a later item naming another client never turns an earlier client's flag off
+    "I3 user named docker": "psql -h db -U docker -p hunter2xx",
+    "I3 user named http list": ["mysql", "-u", "http", "-p", PW],
+    "I3 user named zip": "mysql -u zip -phunter2xx",
+    "I3 host named redis-cli list": ["sshpass", "-p", PW, "ssh", "redis-cli"],
+    # I5. .netrc
+    "I5 netrc line": "machine urs.earthdata.nasa.gov login me password hunter2xx",
+    "I5 netrc multi-line": "machine urs.earthdata.nasa.gov\n    login me\n    password hunter2xx\n",
+    "I5 netrc echo": 'echo "machine urs.earthdata.nasa.gov login me password hunter2xx" >> ~/.netrc',
+    "I5 netrc default": "default login anonymous password hunter2xx",
+    "I5 netrc quoted": 'machine h login me password "hunter2xx"',
+    "I5 netrc password first": "machine h password hunter2xx login me",
+    "I5 netrc login line": "machine h\n  login me password hunter2xx",
+    # minor: pw / PWD keys
+    "M pw=": "pw=hunter2xx",
+    "M pw dict": {"pw": PW},
+    "M --pw list": ["--pw", PW],
+    "M ROOT_PW": "ROOT_PW=hunter2xx",
+    "M DBPWD": "DBPWD=hunter2xx",
+    "M dbpwd": "dbpwd=hunter2xx",
+    "M rootpw yaml": "rootpw: hunter2xx",
+    "M ini pw": "[auth]\npw = hunter2xx",
+    # minor: SQL credential statements
+    "M SQL WITH PASSWORD": "CREATE USER x WITH PASSWORD 'hunter2xx';",
+    "M SQL IDENTIFIED BY": "ALTER USER 'root'@'localhost' IDENTIFIED BY 'hunter2xx';",
+    "M SQL IDENTIFIED WITH plugin BY": "CREATE USER u IDENTIFIED WITH caching_sha2_password BY 'hunter2xx';",
+    "M SQL identified by lower dquoted": 'create user u identified by "hunter2xx"',
+    "M SQL IDENTIFIED BY unquoted": "GRANT ALL ON *.* TO u IDENTIFIED BY hunter2xx",
+    "M SQL PASSWORD()": "SET PASSWORD FOR 'u'@'h' = PASSWORD('hunter2xx');",
+    "M SQL ALTER ROLE": "ALTER ROLE r WITH LOGIN PASSWORD 'hunter2xx' VALID UNTIL 'infinity'",
+    # minor: a DB password that starts with `-`
+    "M -p-leadingdash": "mysql -u root -p-hunter2xx db",
+    "M -p'-leadingdash'": "mysql -u root -p'-hunter2xx' db",
+}
+
+
+@pytest.mark.parametrize("name", sorted(R5_LEAKS))
+def test_round5_leaks_are_closed(name):
+    value = R5_LEAKS[name]
+    for scrubber in (Scrubber([EXACT], cap=2000), Scrubber([EXACT])):  # transcript and notes
+        out = json.dumps(scrubber.value(value), ensure_ascii=False)
+        for secret in (PW, "ter2xx"):
+            assert secret not in out, out
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("machine urs.earthdata.nasa.gov login me password hunter2xx", "machine urs.earthdata.nasa.gov login me password "),
+    ('mysql -u root -p"Tr0ub;hunter2xx" db', "mysql -u root -p"),
+    ("docker login -u admin -p hunter2xx registry.example.org", "docker login -u admin -p "),
+    ("ALTER USER 'root'@'localhost' IDENTIFIED BY 'hunter2xx';", "ALTER USER 'root'@'localhost' IDENTIFIED BY "),
+])
+def test_round5_redactions_keep_their_context(text, kept):
+    out = Scrubber().string(text)
+    assert PW not in out and out.startswith(kept + REDACTED), out
+
+
+def test_round5_line_view_redacts_only_the_secret_line():
+    text = "     1→db:\n     2→  password: |\n     3→    hunter2xx\n     4→host: example.org"
+    assert Scrubber().string(text) == ("     1→db:\n     2→  password: " + REDACTED + "\n     3→    " + REDACTED
+                                       + "\n     4→host: example.org")
+
+
+@pytest.mark.parametrize("text", [
+    "BANDPASS= 'Halpha  '", "highpass = data - gaussian_filter(data, 20)", "lowpass = 0.5", "bandpass: V",
+    "HIGHPASS=1", "high_pass = 0.5", "LOWPASS: 3", "band-pass = 2",
+    "Ran ['OBJECT', 'EXPTIME', 'FILTER', 'BANDPASS', 'GAIN'] ok", "cd $PWD/x && echo $OLDPWD", "PWV = 2.5",
+    "docker run -p 8080:80 nginx", "mysql -e 'select 1' && echo done",
+    "mkdir -p out && mysql -u me -e 'select 1'", "pip install -U numpy", "python -m http.server 8000",
+    "Connect via http to the archive", "ls -a /data", "the password is stored in the keychain",
+    "login to the portal first", "git log -p --stat", "zip -r out.zip data/",
+    "Identified by its position in the 2MASS catalogue", "the source was identified by eye",
+    "mkdir -p output/eagle && python stack.py", "docker run --rm -v $PWD:/w astro python stack.py",
+    "     1→import numpy as np\n     2→from astropy.io import fits", "+ stacked = np.median(frames, axis=0)",
+    "src/stack.py:12:    sigma = 3.0\nsrc/stack.py:13:    iters = 5",
+])
+def test_round5_rules_have_no_false_positives(text):
+    assert Scrubber().string(text) == text
+
+
+@pytest.mark.parametrize("content", [
+    [{"type": "text", "text": "password:"}, {"type": "text", "text": "  hunter2xx"}],  # review M4
+    [{"type": "text", "text": "token:"}, "  hunter2xx"],
+    ["mysql", "-u", "root", "-p'a;hunter2xx'"],
+    ["docker", "login", "-p", "hunter2xx"],
+])
+def test_round5_context_across_content_parts(content):
+    from astrobench.publish.manifest import reduce_transcript
+
+    atif = {"steps": [{"source": "agent", "message": content, "observation": {"results": [{"content": content}]}}]}
+    out = json.dumps(reduce_transcript(atif, Scrubber(cap=2000)))
+    assert PW not in out and "ter2xx" not in out, out
+
+
+def test_round5_argv_reads_each_clients_password_flag():
+    assert argv_redactions(["docker", "run", "-p", "8080:80", "img"]) == [None] * 5  # -p is a port before login
+    assert argv_redactions(["docker", "login", "-p", "x"]) == [None, None, None, ""]
+    assert argv_redactions(["sshpass", "-p", "x", "ssh", "h"]) == [None, None, "", None, None]
+    assert argv_redactions(["redis-cli", "-a", "x"]) == [None, None, ""]
+    assert argv_redactions(["ls", "-a", "x"]) == [None, None, None]  # -a only for redis-cli / HTTPie
+    assert argv_redactions(["http", "-a", "u:x"]) == [None, None, ""]
+    assert argv_redactions(["mysql", "-p-x"]) == [None, "-p"]
+
+
+def test_round5_xml_is_linear_through_a_whole_transcript():
+    from astrobench.publish.manifest import reduce_transcript
+
+    blob = "x <a" + "auth" * 15_990  # 64K, one space before the window: the old `_XML` took 2.7 s on it
+    atif = {"steps": [{"source": "agent", "message": "m", "observation": {"results": [{"content": blob}] * 10}}]}
+    start = time.perf_counter()
+    reduce_transcript(atif, Scrubber(cap=2000))
+    assert time.perf_counter() - start < 2.0
+
+
+@pytest.mark.parametrize("secret,text", [
+    ("nABCDEFGH12345", "line\nABCDEFGH12345"),  # the secret starts with a JSON escape letter
+    ("ABCDEFGH1234\\", "ABCDEFGH1234\\\\x"),  # the secret ends inside an escape
+    ("tABCDEFGH12345", "a\tABCDEFGH12345 and tABCDEFGH12345"),
+    ("u00e9ABCDEFGH1", "caf\u00e9ABCDEFGH1"),
+    ('ab"cdEFGH1234', 'say ab"cdEFGH1234 now'),
+    ("12345678901", None),  # a numeric secret that is a JSON number
+])
+def test_round5_final_pass_never_breaks_the_json(tmp_path, secret, text):
+    from astrobench.publish.manifest import _write_json
+
+    value = [{"role": "agent", "text": text, "tools": [{"name": "f", "args": {"k": text, "n": 12345678901}}]}]
+    path = tmp_path / "t.json"
+    _write_json(path, value, Scrubber([secret]))
+    data = json.loads(path.read_text(encoding="utf-8"))
+
+    def strings(v):
+        if isinstance(v, dict):
+            return [s for k, x in v.items() for s in [k, *strings(x)]]
+        if isinstance(v, list):
+            return [s for x in v for s in strings(x)]
+        return [str(v)]
+
+    assert all(secret not in s for s in strings(data))
+    assert json.dumps(Scrubber([secret]).value(value)) is not None
+
+
+PERF_R5 = {
+    "_XML": ["x <a" + "auth" * (N // 4), "<" + "password" * (N // 8), "<a" + "token" * (N // 5),
+             "<password>" + "a" * N + "</", "<a>" * (N // 3) + "</"],
+    "_CLIENT_SCAN": ["mysql " + '"' * N, "mysql " + "\\" * N, "mysql" + "\\\n" * (N // 2),
+                     "mongo" + "-" * N + ":", "pg_" * (N // 3), "docker " + "login " * (N // 6),
+                     'mysql -p"' + BS * N, "mysql -p" + " " * N, "mysql " + "-p " * (N // 3),
+                     "mysql -p" + "'a'" * (N // 3), "http " + "-a " * (N // 3), "mysql -p" + "\\" * N,
+                     "mysql" + "a" * N + ":", "mysql\n" * (N // 6), "-p " * (N // 3)],
+    "_CLIENT": [["mongo" + "a" * 190] * 500, ["pg_" + "-" * 190] * 500],
+    "_PW_WORD": ["password " * (N // 9), "password (" * (N // 10), "machine x password " + '"' * N,
+                 "password " + "'" * N, "passwd\t" * (N // 7)],
+    "_IDENTIFIED": ["identified by " * (N // 14), "identified with " * (N // 16), "IDENTIFIED BY " + "\\" * N],
+    "_NETRC_LINE": ["login " * (N // 6) + "password x", "machine" * (N // 7)],
+    "_LONE_PW": ["password " + "a " * (N // 2), " " * N + "password x"],
+    "_VIEW_NUMBERED": ["1" * N + "\nx", (" " * 50 + "1→\n") * (N // 53), ("1" + " " * 98 + "|\n") * (N // 100)],
+    "_VIEW_GREP": ["a" * N + ":\n1", ("a-" * 100 + "1\n") * (N // 202), ("f:1:" * 50 + "\n") * (N // 201)],
+    "_VIEW_DIFF": ["+\n" * (N // 2), "-password: |\n" + "-  x\n" * (N // 5)],
+    "_JSON_STRING": ['"' + BS * N + '"'],
+    "_SENSITIVE": ["bandpass" * (N // 8), "high_pass=" * (N // 10), "pw" * (N // 2), "DBPWD" * (N // 5)],
+}
+
+
+for _name, _cases in PERF_R5.items():  # the coverage check above sees these too
+    PERF.setdefault(_name, []).extend(_cases)
+
+
+@pytest.mark.parametrize("case", [(name, i) for name in sorted(PERF_R5) for i in range(len(PERF_R5[name]))],
+                         ids=lambda c: f"r5-{c[0]}-{c[1]}")
+def test_round5_adversarial_inputs_are_linear(case):
+    value = PERF_R5[case[0]][case[1]]
+    for scrubber in (Scrubber(cap=2000), Scrubber()):
+        start = time.perf_counter()
+        scrubber.value(value)
+        if isinstance(value, str):
+            scrubber.value(["mysql", value, "curl", value])
+            scrubber.value(["docker", "login", value, "http", value])
+        assert time.perf_counter() - start < 1.0, case
+
+
+def test_round5_final_pass_is_linear():
+    secret = "nABCDEFGH1"  # every string below holds it only as an escape artifact (`\\n` + `ABCDEFGH1`)
+    text = json.dumps(["\nABCDEFGH1"] * 10_000 + ['"' + BS * N], indent=2, ensure_ascii=False) + "\n"
+    start = time.perf_counter()
+    out = Scrubber([secret]).serialised(text)
+    assert time.perf_counter() - start < 1.0
+    assert secret not in out and json.loads(out)[-1] == '"' + BS * N

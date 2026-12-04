@@ -3,10 +3,13 @@
 Secrets are found by context in the parsed JSON (sensitive keys, name/value pairs, flag-style argv lists
 with the client named anywhere in them, header pairs), by pattern in strings (`key: value` to the end of
 the line or the closing quote, `--flag value`, YAML/JSON/Python blocks under a sensitive key, quoted argv
-lists written as text, `<password>` elements, DB-client `-p`, curl `-u`, URL credentials and parameters,
-auth headers, PEM keys, long high-entropy runs, emails), and exactly (literal secrets from a file or the
-environment). Structured data is scrubbed as data and serialised afterwards; strings that hold JSON are
-parsed and scrubbed structurally too.
+lists written as text, `<password>` elements, client password flags such as `mysql -p` / `sshpass -p` /
+`docker login -p` / `redis-cli -a` / curl `-u` / HTTPie `-a` with the value read as a shell word, `.netrc`
+and SQL passwords, URL credentials and parameters, auth headers, PEM keys, long high-entropy runs, emails),
+and exactly (literal secrets from a file or the environment). The multi-line rules also run on file views
+with their per-line prefixes removed (`    12→` Read-tool lines, `cat -n`, `grep -n`, diffs). Structured
+data is scrubbed as data and serialised afterwards; strings that hold JSON are parsed and scrubbed
+structurally too.
 
 Order per string: lone surrogates replaced -> exact secrets replaced on the whole string -> embedded JSON
 parsed and scrubbed structurally (up to MAX_JSON_IN_STRING) -> a safe cut to the pattern window (back to a
@@ -39,17 +42,30 @@ MAX_PATTERN_WINDOW = 1_000_000  # patterns never see more than this (Scrubber `w
 CUT_BACKOFF = 4096  # a safe cut prefers a line break within this distance of the limit
 MAX_NAME = 200  # longer list items are never treated as key names
 
-SENSITIVE = (r"(?:api[_-]?key|token|secret|password|passwd|passphrase|(?<![a-z])pass(?![a-z])"
-             r"|(?<=[_-])pwd(?![a-z])|(?-i:PASS(?:WORD|WD|PHRASE)?(?![A-Z]))"
-             r"|(?<=[a-z])pass(?=\\*[\"']?[ \t]*[:=：＝]|$)|auth|credential|cookie"
-             r"|session[_-]?id|private[_-]?key)")
+# `pass` glued to a word is a filter name after band/high/low (`BANDPASS`, `highpass`, `low_pass`), and
+# English after by/com/sur (`bypass`, `compass`, `surpass`); after anything else it may be a password key.
+_PASS_GUARD = r"(?<!band)(?<!high)(?<!low)(?<!band[_-])(?<!high[_-])(?<!low[_-])(?<!by)(?<!com)(?<!sur)"
+_KEY_POSITION = r"(?=\\*[\"']?[ \t]*[:=：＝]|$)"  # right before a `:` / `=` (or the end of a key)
+SENSITIVE = (r"(?:api[_-]?key|token|secret|password|passwd|passphrase"
+             rf"|{_PASS_GUARD}(?:(?<![a-z])pass(?![a-z])|(?-i:PASS(?:WORD|WD|PHRASE)?(?![A-Z]))"
+             rf"|(?<=[a-z])pass{_KEY_POSITION})"
+             r"|(?<=[_-])pwd(?![a-z])|(?<![a-z0-9])pw(?![a-z0-9])|(?-i:(?<=[A-Z])(?<!OLD)PWD?(?![A-Z]))"
+             rf"|(?<=[a-z])pwd?{_KEY_POSITION}"
+             r"|auth|credential|cookie|session[_-]?id|private[_-]?key)")
 _SENSITIVE = re.compile(SENSITIVE, re.IGNORECASE)
 _SENSITIVE_NAME = re.compile(rf"^-{{0,2}}[\w.-]*{SENSITIVE}[\w.-]*[:=]?$", re.IGNORECASE)  # `--token`, `X-Api-Key`
 _KEY_ARG = re.compile(r"^(-{0,2}[\w.-]*key[:=])(.+)$", re.IGNORECASE)  # `key=abc`, `--apikey=abc` as one argv item
-_CURL_U = re.compile(r"-[A-Za-z]*u")  # curl's `-u`, alone or last in combined short flags (`-su`)
-_DB_CLIENTS = frozenset({"mysql", "mysqldump", "mysqladmin", "mariadb", "psql", "pg_dump", "mongo", "mongosh",
-                         "mongodump", "mongorestore"})
-_HTTP_CLIENTS = frozenset({"curl", "wget", "http", "https"})
+_CURL_U = re.compile(r"-[A-Za-z]*[uU]")  # curl's `-u` / `-U`, alone or last in combined short flags (`-su`)
+# Clients whose password travels in a flag, by kind: the flag (`-p`, `-P`, `-a`), `login` (`docker login -p`:
+# `-p` only after `login`), `httpie` (`-a user:pass`), `curl` (`-u`, `-U`, `--user`, `--proxy-user`).
+_CLIENT_KINDS = {
+    "p": r"(?:mysql|mariadb|mongo)[\w.-]*+|pg_[\w.-]++|psql|cqlsh|sshpass|7z[arz]?",
+    "P": r"sqlcmd|bcp|osql|isql|zip|unzip",
+    "a": r"(?:redis|keydb|valkey)-cli",
+    "httpie": r"https?|xhs?",
+    "login": r"docker|podman|nerdctl|buildah|skopeo|oras|helm",
+}
+_CLIENT = re.compile("|".join(f"(?P<{k}>{v})" for k, v in {**_CLIENT_KINDS, "curl": "curl|wget"}.items()))
 
 _SEP = r"[^\S\r\n]*[:=：＝][^\S\r\n]*"  # `:` or `=` (also full-width), never across a line break
 # A value: quoted to its closing quote (backslash escapes allowed, also the `\"...\"` form of JSON inside a
@@ -60,8 +76,12 @@ _AFTER_KEY = re.compile(rf"(\\*[\"']?{_SEP})({_VALUE})")
 # Between two quoted list items written as text: `', '`, `", "`, `\\", \\"`. An item's value then runs to its
 # closing quote; elsewhere a flag's value is quoted, or a token.
 _ITEM_SEP = r"""\\*["'][ \t]*,[ \t]*\\*["']"""
-_FLAG_VALUE = r"""(?<=["'])(?:\\.|[^"'\\\r\n])+|"(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?"""
-_AFTER_FLAG = re.compile(rf"""({_ITEM_SEP}(?!-)|[^\S\r\n]+(?!-))({_FLAG_VALUE}|\S+)""")
+# A shell word: quoted spans (to the closing quote, escapes honoured; unclosed runs to the end of the line),
+# escaped characters and plain characters, glued together (`'a'\''b'`, `"a;b"c`).
+_WORD = r"""(?:"(?:\\.|[^"\\\r\n])*+"?|'(?:\\.|[^'\\\r\n])*+'?|\\.|[^\s"'\\])++"""
+# A flag's value: right after an item separator, the item's content to its closing quote; else a shell word.
+_ARG = rf"""(?<=["'])(?:\\.|[^"'\\\r\n])++|{_WORD}"""
+_AFTER_FLAG = re.compile(rf"""({_ITEM_SEP}(?!-)|[^\S\r\n]++(?!-))({_ARG})""")
 # A YAML key line: `  - "key": rest`. The rest decides whether the indented block under it is secret.
 _YAML_KEY = re.compile(r"""[ \t]*(?:-[ \t]*)?\\*["']?([\w.-]{1,200})\\*["']?[ \t]*[:=](.*)""")
 _COMMENT = re.compile(r"(?:^|[ \t])#")
@@ -73,17 +93,40 @@ _NV_TEXT = re.compile(rf"""(?<![\w.-])(?:name|key)\\*["']?[^\S\r\n]*[:=]\s*\\*["
 _QUOTED = re.compile(r"""(?<!\\)\\+"((?:[^"\\\r\n]|\\+[^"\\\r\n])*)"""
                      r"""\\+"|(?<!\\)"((?:\\.|[^"\\\r\n])*)"|(?<!\\)'((?:\\.|[^'\\\r\n])*)'""")
 _LIST_SEP = re.compile(r"\s*,\s*")
-# `<password>x</password>` (never our own `<redacted-secret>` marker)
-_XML = re.compile(rf"(<(?!redacted-)[\w.:-]*{SENSITIVE}[\w.:-]*>)([^<]*)(?=</)", re.IGNORECASE)
+# `<password>x</password>` (never our own `<redacted-secret>` marker); the name is checked in `_xml`. Both
+# runs are possessive and stop at `<`, so each character is scanned once.
+_XML = re.compile(r"<(?!redacted-)([\w.:-]++)>([^<]*+)(?=</)")
 _TOKEN_STOP = re.compile(r"""[\s"'<>`\\]""")
 _URL_PARAM = re.compile(r"""([?&;#])([\w.%-]+)=([^&#\s"'<>\\]*)""")
-_PARAM_NAME = re.compile(r"key|sig|token|secret|pass|pwd|credential|auth|session", re.IGNORECASE)
+_PARAM_NAME = re.compile(rf"key|sig|token|secret|{_PASS_GUARD}pass|pwd|(?<![a-z0-9])pw(?![a-z0-9])|credential|auth"
+                         r"|session", re.IGNORECASE)
 # curl's `-u user:pass` (also `-su`, `--user=`, a quoted list item) and glued `-uuser:pass` / `-u"user:pass"`
-_CURL_USER = re.compile(rf"""(?<![^\s"'\\])(-[A-Za-z]*u|--user)(=|{_ITEM_SEP}|[ \t]+)({_FLAG_VALUE}|\S+)""")
-_CURL_USER_GLUED = re.compile(r"""(?<![^\s"'\\])(-u)()("(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?|[^\s"'\\:]+:\S*)""")
-_DB_CMD = re.compile(r"(?<![\w.-])(?:mysql|mysqldump|mysqladmin|mariadb|psql|pg_dump|mongo|mongosh|mongodump"
-                     r"|mongorestore)(?![\w.-])[^\r\n;|&]*", re.IGNORECASE)
-_DB_PASS_FLAG = re.compile(rf"""(?<![^\s"'\\])(-p)({_ITEM_SEP}|[ \t]*)({_FLAG_VALUE}|[^\s"'\\-]\S*)""")
+_CURL_USER = re.compile(rf"""(?<![^\s"'\\])(-[A-Za-z]*[uU]|--user|--proxy-user)(=|{_ITEM_SEP}|[ \t]++)({_ARG})""")
+_CURL_USER_GLUED = re.compile(r"""(?<![^\s"'\\])(-[uU])()("(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?|[^\s"'\\:]+:\S*)""")
+# One left-to-right scan for client passwords in text: a client's name (`mysql`, `/usr/bin/mysql.exe`, after
+# `sudo` / `docker exec` / `|` / `&&`), `login`, a password flag with its value (`-pX`, `-p X` but not
+# `-p --next`, `-p'X'`, `'-p', 'X'`, glued `-p-X`; the value is a whole shell word, so `-p"a;b"` goes whole),
+# and line ends (a `\`-continued line goes on). A flag is redacted when it is the password flag of any client
+# named earlier on its line (see `_password_flag`).
+_CLIENT_SCAN = re.compile(
+    rf"""(?P<client>(?<![\w.-])(?:{"|".join(_CLIENT_KINDS.values())})(?:\.exe)?(?![^\s"'`;|&)\\]))"""
+    r"|(?P<login>(?<![\w.-])login(?![\w.-]))"
+    rf"""|(?P<flag>(?<![^\s"'\\])(?:-[pPa]|--auth))(?:{_ITEM_SEP}(?!-)|[ \t]++(?!-)|)(?P<value>{_ARG})"""
+    r"|(?P<eol>\n)", re.IGNORECASE)
+# `password 'x'` (SQL `WITH PASSWORD`, prose), `PASSWORD('x')`, `.netrc`'s `password x`; see `_password_words`.
+_PW_WORD = re.compile(rf"""(?<![\w.-])(?:password|passwd)([ \t]++|[ \t]*+\([ \t]*+)({_WORD})""", re.IGNORECASE)
+_IDENTIFIED = re.compile(rf"""(?<![\w.-])(identified[ \t]++(?:with[ \t]++[\w.-]++[ \t]++)?by[ \t]++"""
+                         rf"""(?:password[ \t]++)?)({_WORD})""", re.IGNORECASE)
+# A `.netrc` line: `machine h login u password p`, `default login u password p`, or `password p` alone.
+_NETRC_LINE = re.compile(r"(?<![\w.-])(?:machine|default)(?![\w.-])|(?<![\w.-])login[ \t]++\S++[ \t]++passw",
+                         re.IGNORECASE)
+_LONE_PW = re.compile(r"[ \t]*+(?:password|passwd)[ \t]++\S++[ \t]*+\r?", re.IGNORECASE)
+# Per-line prefixes of file views: Claude Code's Read tool (`    12→`), `cat -n` / `nl` (`    12\t`), editors and
+# pagers (`  12 | `, `  12 `), `grep -n` (`file:12:`, context `file-12-`, `12:`), and unified diffs (`+`, `-`, ` `).
+_VIEW_NUMBERED = re.compile(r"[ \t]*+\d{1,9}+(?:→|\t|[ \t]*+\|[ \t]?|[ \t])")
+_VIEW_GREP = re.compile(r"(?:[^\s:]{1,200}[:-])?\d{1,9}+[:-]")
+_VIEW_DIFF = re.compile(r"[+\- ]")
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*+"')
 _PEM = re.compile(r"-----BEGIN[^\n-]*PRIVATE KEY-----.*?(?:-----END[^\n-]*PRIVATE KEY-----|\Z)", re.DOTALL)
 _BEARER = re.compile(r"\b(bearer\s+)[A-Za-z0-9_\-./+=~:]+", re.IGNORECASE)
 _BASIC = re.compile(r"\b(Basic\s+)(?=[A-Za-z0-9+/=]*[0-9+/=])[A-Za-z0-9+/=]{8,}")
@@ -142,55 +185,85 @@ def load_exact_secrets(redact_file: Path | None = None) -> list[str]:
 
 
 def _program(item) -> str:
-    return item.rsplit("/", 1)[-1].lower() if isinstance(item, str) and len(item) <= MAX_NAME else ""
+    """The base name of a program (`/usr/bin/curl.exe` -> `curl`), lower case; "" for anything else."""
+    if not isinstance(item, str) or len(item) > MAX_NAME:
+        return ""
+    name = item.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _client(item) -> str | None:
+    """The kind of client (see `_CLIENT_KINDS`) an argv item names, or None."""
+    name = _program(item)
+    found = _CLIENT.fullmatch(name) if name else None
+    return found.lastgroup if found else None
 
 
 # --- argv-like sequences (structured lists, and quoted lists written as text) ---------------------------------
 
-def _marks_next(item, program: str) -> bool:
-    """True if the argv item after `item` is a secret."""
+def _password_flag(flag: str, value: str | None, kinds: set) -> bool:
+    """True if `flag` followed by `value` (None: not known yet) carries a password for one of the clients
+    `kinds` seen so far: `-p` (the mysql/mariadb/mongo/pg family, sshpass, 7z, and `docker login`, kind
+    `dlogin`), `-P` (sqlcmd, zip), `-a` (redis-cli), HTTPie's `-a` / `--auth` with a `user:pass` value."""
+    if flag == "-p":
+        return bool(kinds & {"p", "dlogin"})
+    if flag == "-P":
+        return "P" in kinds
+    if flag == "-a" and "a" in kinds:
+        return True
+    return flag in ("-a", "--auth") and "httpie" in kinds and (value is None or ":" in value)
+
+
+def _marks_next(item, kinds: set) -> bool:
+    """True if the argv item after `item` is a secret, after the clients `kinds`."""
     if not isinstance(item, str) or len(item) > MAX_NAME:
         return False
-    if _SENSITIVE_NAME.match(item):  # `--api-key`, `TOKEN=`, `X-Api-Key`
+    if _SENSITIVE_NAME.match(item) or _password_flag(item, None, kinds):  # `--api-key`, `X-Api-Key`, `-p`
         return True
-    if program in _DB_CLIENTS and item == "-p":
-        return True
-    return program in _HTTP_CLIENTS and (item == "--user" or _CURL_U.fullmatch(item) is not None)
+    return "curl" in kinds and (item in ("--user", "--proxy-user") or _CURL_U.fullmatch(item) is not None)
 
 
-def _glued_secret(item, program: str) -> str | None:
+def _glued_secret(item, kinds: set) -> str | None:
     """For an argv item that carries a secret after a flag or name, the part to keep (the secret becomes
-    REDACTED after it): mysql's `-pPASS`, curl's `-uuser:pass` / `-suuser:pass` / `--user=user:pass`, and
-    `key=value` / `--api-key=value`. None for any other item."""
+    REDACTED after it): `-pPASS` (mysql, sshpass, `docker login`, ...), curl's `-uuser:pass` / `-suuser:pass` /
+    `--user=user:pass`, HTTPie's `-auser:pass`, and `key=value` / `--api-key=value`. None for any other item."""
     if not isinstance(item, str):
         return None
-    if program in _DB_CLIENTS and len(item) > 2 and item.startswith("-p"):
-        return "-p"
-    if program in _HTTP_CLIENTS and ":" in item:
-        if item.startswith("--user="):
-            return "--user="
-        flag = _CURL_U.match(item)
-        if flag and len(item) > flag.end():
-            return flag.group()
+    if len(item) > 2 and _password_flag(item[:2], item[2:], kinds):
+        return item[:2]
+    if ":" in item:
+        prefixes = ("--auth=",) * ("httpie" in kinds) + ("--user=", "--proxy-user=") * ("curl" in kinds)
+        for prefix in prefixes:
+            if item.startswith(prefix):
+                return prefix
+        flag_match = _CURL_U.match(item) if "curl" in kinds else None
+        if flag_match and len(item) > flag_match.end():
+            return flag_match.group()
     key_arg = _KEY_ARG.match(item)
     return key_arg.group(1) if key_arg else None
 
 
 def argv_redactions(items: list) -> list[str | None]:
     """Per argv item: None (an ordinary item), or the part to keep before REDACTED ("" for a whole-item
-    secret). The client (mysql, curl, ...) may appear anywhere (`sudo`, `env`, `docker exec`, ...); the
-    flags after it are read in its terms."""
-    out, redact_next, program = [], False, ""
+    secret). The client (mysql, curl, `docker login`, ...) may appear anywhere (`sudo`, `env`, `docker exec`,
+    ...); the flags after it are read in its terms. Every client seen stays in force, so a later item that
+    happens to name one (`-u docker`) never turns an earlier client's `-p` off. A client's own name is never a
+    secret (`sshpass`)."""
+    out, redact_next, kinds = [], False, set()
     for item in items:
         if redact_next:
             out.append("")
-            redact_next = _marks_next(item, program)  # `--token --password x` redacts x as well
+            redact_next = _marks_next(item, kinds)  # `--token --password x` redacts x as well
             continue
-        name = _program(item)
-        if name in _DB_CLIENTS or name in _HTTP_CLIENTS:
-            program = name
-        out.append(_glued_secret(item, program))
-        redact_next = _marks_next(item, program)
+        named = _client(item)
+        if named:
+            kinds.add(named)
+            out.append(None)
+            continue
+        if item == "login" and "login" in kinds:
+            kinds.add("dlogin")
+        out.append(_glued_secret(item, kinds))
+        redact_next = _marks_next(item, kinds)
     return out
 
 
@@ -262,8 +335,45 @@ def _curl_user(m: re.Match) -> str:
     return m.group(1) + m.group(2) + REDACTED if ":" in m.group(3) else m.group(0)
 
 
-def _db_command(m: re.Match) -> str:
-    return _DB_PASS_FLAG.sub(lambda f: f.group(1) + f.group(2) + REDACTED, m.group(0))
+def _client_flags(text: str) -> str:
+    """Client password flags (see `_CLIENT_SCAN`) redacted: `mysql -p x`, `sudo docker exec db mysql -p'a;b'`,
+    `docker login -p x` (`docker run -p 8080:80` is a port), `sshpass -p x`, `redis-cli -a x`, HTTPie's
+    `-a user:pass`. Every client named earlier on the line stays in force (`psql -U docker -p x`); a flag
+    before any client is left alone."""
+    out, last, kinds = [], 0, set()
+    for m in _CLIENT_SCAN.finditer(text):
+        if m.group("client"):
+            kinds.add(_client(m.group("client")))
+        elif m.group("login"):
+            if "login" in kinds:
+                kinds.add("dlogin")
+        elif m.group("eol"):
+            if not text[max(0, m.start() - 2):m.start()].rstrip("\r").endswith("\\"):
+                kinds = set()
+        elif _password_flag(m.group("flag"), m.group("value"), kinds):
+            out += [text[last:m.start("value")], REDACTED]
+            last = m.end()
+    return "".join(out) + text[last:] if out else text
+
+
+def _password_words(text: str) -> str:
+    """`password` followed by its value without `:` / `=`: a quoted value (SQL `WITH PASSWORD 'x'`, prose),
+    `PASSWORD('x')`, and on a `.netrc` line any value (`machine h login u password p`, `password p` alone on
+    its line). Also SQL `IDENTIFIED [WITH plugin] BY 'x'`. Per line, so each line is scanned a fixed number of
+    times. SQL's `IDENTIFIED BY` takes an unquoted value only in upper case."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        low = line.lower()
+        if "identified" in low:  # unquoted only in SQL's upper case: "identified by eye" is prose
+            line = _IDENTIFIED.sub(lambda m: m.group(1) + REDACTED
+                                   if m.group(2)[0] in "\"'" or m.group(1).startswith("IDENTIFIED") else m.group(0),
+                                   line)
+        if "passw" in low:
+            netrc = _NETRC_LINE.search(line) is not None or _LONE_PW.fullmatch(line) is not None
+            line = _PW_WORD.sub(lambda m: m.group(0)[:m.start(2) - m.start(0)] + REDACTED
+                                if netrc or "(" in m.group(1) or m.group(2)[0] in "\"'" else m.group(0), line)
+        lines[i] = line
+    return "\n".join(lines)
 
 
 def _quoted_lists(text: str) -> str:
@@ -294,7 +404,9 @@ def _quoted_lists(text: str) -> str:
 
 
 def _xml(m: re.Match) -> str:
-    return m.group(1) + REDACTED if m.group(2).strip() else m.group(0)
+    if _SENSITIVE.search(m.group(1)) and m.group(2).strip():
+        return m.group(0)[:m.start(2) - m.start(0)] + REDACTED
+    return m.group(0)
 
 
 def _nv_text(m: re.Match) -> str:
@@ -331,17 +443,46 @@ def _keyed(text: str) -> str:
     return "".join(out) + text[last:] if out else text
 
 
-def patterns(text: str) -> str:
-    """Pattern scrub of one string (no exact pass, no JSON parsing, no cutting)."""
+def _multiline(text: str) -> str:
+    """The rules that read structure across lines (YAML blocks, name/value pairs, quoted argv lists) and the
+    `password x` words. Each keeps the number of lines, so `_views` can map their edits back line by line."""
     if "\n" in text:
         text = _yaml_blocks(text)
+    text = _NV_TEXT.sub(_nv_text, text)  # before quoted lists, which would take `"DB_PASS", "value"` as argv
+    if "'" in text or '"' in text:
+        text = _quoted_lists(text)
+    return _password_words(text)
+
+
+def _views(text: str) -> str:
+    """The multi-line rules again, on the text with each line's file-view prefix removed (`    12→`, `12\t`,
+    `file:12:`, diff `+`/`-`/` `), for each kind of prefix present. A line that gains a redaction there gets
+    its prefix back; every other line stays as it was."""
+    for prefix in (_VIEW_NUMBERED, _VIEW_GREP, _VIEW_DIFF):
+        lines = text.split("\n")
+        if prefix is _VIEW_DIFF and not any(line[:1] in ("+", "-") for line in lines):
+            continue  # indentation alone is not a diff
+        cuts = [found.end() if (found := prefix.match(line)) else 0 for line in lines]
+        if not any(cuts):
+            continue
+        bodies = [line[cut:] for line, cut in zip(lines, cuts)]
+        done = _multiline("\n".join(bodies)).split("\n")
+        if len(done) != len(lines):  # the rules keep lines; if one ever did not, publish nothing of this text
+            return REDACTED
+        text = "\n".join(line if new == body else line[:cut] + new
+                         for line, body, new, cut in zip(lines, bodies, done, cuts))
+    return text
+
+
+def patterns(text: str) -> str:
+    """Pattern scrub of one string (no exact pass, no JSON parsing, no cutting)."""
+    text = _multiline(text)
+    if "\n" in text:
+        text = _views(text)
     if "PRIVATE KEY-----" in text:
         text = _PEM.sub(REDACTED, text)
     if "Organization:" in text:
         text = _ORG_VALUE.sub(lambda m: m.group(1) + "<redacted>", text)
-    text = _NV_TEXT.sub(_nv_text, text)  # before quoted lists, which would take `"DB_PASS", "value"` as argv
-    if "'" in text or '"' in text:
-        text = _quoted_lists(text)
     if "<" in text:
         text = _XML.sub(_xml, text)
     if "://" in text:
@@ -352,7 +493,7 @@ def patterns(text: str) -> str:
     text = _URL_PARAM.sub(_url_param, text)
     text = _CURL_USER.sub(_curl_user, text)
     text = _CURL_USER_GLUED.sub(_curl_user, text)
-    text = _DB_CMD.sub(_db_command, text)
+    text = _client_flags(text)
     text = _BEARER.sub(lambda m: m.group(1) + REDACTED, text)
     text = _BASIC.sub(lambda m: m.group(1) + REDACTED, text)
     text = _keyed(text)
@@ -445,9 +586,43 @@ class Scrubber:
     # --- serialised output ---
 
     def serialised(self, text: str) -> str:
-        """Final pass over serialised JSON: replace every exact secret (raw or JSON-escaped) literally."""
-        for secret in self.exact:
-            for form in {secret, json.dumps(secret, ensure_ascii=False)[1:-1], json.dumps(secret)[1:-1]}:
-                text = text.replace(form, REDACTED)
-        json.loads(text)  # a secret spanning JSON syntax would break it; fail loudly rather than publish
-        return text
+        """Final pass over JSON written by `_write_json` (indent 2): every exact secret replaced in every
+        decoded string and key, and a number holding one becomes REDACTED; the JSON is then written again.
+        Working on decoded values means an escape next to a secret (`\\n` before a secret that starts with
+        `n`) is never split. Should a secret's text still appear in the output (an escape sequence plus
+        ordinary text, or text across two strings), every string it touches is redacted whole."""
+        if not self.exact:
+            return text
+        out = json.dumps(self._exact_tree(json.loads(text)), indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+        forms = {f for secret in self.exact
+                 for f in (secret, json.dumps(secret, ensure_ascii=False)[1:-1], json.dumps(secret)[1:-1])}
+        hits = sorted((i, i + len(f)) for f in forms for i in _occurrences(out, f))
+        if not hits:
+            return out
+        parts, last, k = [], 0, 0
+        for token in _JSON_STRING.finditer(out):
+            while k < len(hits) and hits[k][1] <= token.start():
+                k += 1
+            if k < len(hits) and hits[k][0] < token.end():
+                parts += [out[last:token.start()], json.dumps(REDACTED)]
+                last = token.end()
+        return "".join(parts) + out[last:]
+
+    def _exact_tree(self, value):
+        if isinstance(value, str):
+            return self.exact_pass(value)
+        if isinstance(value, list):
+            return [self._exact_tree(v) for v in value]
+        if isinstance(value, dict):
+            return {self.exact_pass(k): self._exact_tree(v) for k, v in value.items()}
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and self.exact_pass(str(value)) != str(value):
+            return REDACTED
+        return value
+
+
+def _occurrences(text: str, part: str):
+    """Every start index of `part` in `text`, overlapping ones too."""
+    i = text.find(part)
+    while i != -1:
+        yield i
+        i = text.find(part, i + 1)

@@ -47,7 +47,8 @@ from astrobench.publish.derive import (
     write_derivative,
     write_webp,
 )
-from astrobench.publish.scrub import Scrubber, clean, cut_safely, load_exact_secrets
+from astrobench.publish.scrub import (REDACTED, Scrubber, argv_redactions, clean, cut_safely,
+                                      load_exact_secrets, patterns)
 from astrobench.runner.collect import INTERMEDIATE_SUFFIXES
 from astrobench.runner.workspace import render_instruction
 from astrobench.targets import load_targets
@@ -83,13 +84,20 @@ ROLES = ("user", "agent")  # published as is; any other non-system source become
 def _content_text(content, scrub: Scrubber) -> str:
     """ATIF message/observation content as scrubbed display text: a string, or typed parts. Each part is
     scrubbed on its own (structured parts as data, before they are serialised), so a JSON string part is
-    still parsed whole; the caller caps the joined text."""
+    still parsed whole. Several parts are also read as argv (`["mysql", "-p", "x"]`), and their joined text is
+    pattern-scrubbed again, for context that spans parts (`password:` in one, the value in the next). The
+    caller caps the joined text."""
     if content is None:
         return ""
     parts = content if isinstance(content, list) else [content]
+    raw = [part if isinstance(part, str) else part.get("text") if isinstance(part, dict) else None
+           for part in parts]
+    keeps = argv_redactions(raw) if len(parts) > 1 else [None] * len(parts)  # parts that read as argv
     texts = []
-    for part in parts:
-        if isinstance(part, str):
+    for part, keep in zip(parts, keeps):
+        if keep is not None:
+            texts.append(scrub.string(keep) + REDACTED)
+        elif isinstance(part, str):
             texts.append(scrub.string(part))
         elif isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
             texts.append(scrub.string(part["text"]))
@@ -97,7 +105,8 @@ def _content_text(content, scrub: Scrubber) -> str:
             texts.append("[image]")
         else:
             texts.append(json.dumps(scrub.value(part), ensure_ascii=False))
-    return "\n".join(texts)
+    joined = "\n".join(texts)
+    return patterns(cut_safely(joined, scrub.window)) if len(texts) > 1 else joined
 
 
 def _as_dict(value) -> dict:
