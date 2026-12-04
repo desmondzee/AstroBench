@@ -636,13 +636,59 @@ def test_media_defaults_to_the_private_site_media_folder():
     assert upload_args.media == "site/media"
 
 
-@pytest.mark.parametrize("folder", ["site/public/media", "public", "site/public/x/media"])
-def test_build_refuses_media_under_a_public_folder(world, tmp_path, folder):
+@pytest.mark.parametrize("folder", ["site/public/media", "site/public", "site/public/x/media",
+                                    "site/media/../public/media"])
+def test_build_refuses_media_under_site_public(world, tmp_path, folder):
     out_media = tmp_path / folder
     with pytest.raises(ValueError, match="public"):
         build(world["agent_eval"], world["packed"], world["out_data"], out_media, SALT,
               targets_toml=world["targets_toml"])
-    assert not out_media.exists() and not world["out_data"].exists()
+    assert not (tmp_path / "site" / "public").exists() and not world["out_data"].exists()
+
+
+def test_build_allows_other_public_folders(world, tmp_path):
+    """Only the site's own public/ is served statically; a checkout under some other `public` folder is fine."""
+    out_media = tmp_path / "public" / "checkout" / "site" / "media"
+    build(world["agent_eval"], world["packed"], world["out_data"], out_media, SALT,
+          targets_toml=world["targets_toml"])
+    assert (out_media / "runs").is_dir()
+
+
+def test_build_keeps_every_media_file_under_the_cap(world, monkeypatch, capsys):
+    """Every file the site serves stays under MAX_MEDIA_BYTES; oversized ones are re-encoded (and logged),
+    including ones an earlier build left behind."""
+    import astrobench.publish.derive as derive
+    import astrobench.publish.manifest as manifest_mod
+
+    _build(world)
+    media = world["out_media"]
+    files = [p for p in media.rglob("*") if p.is_file() and not p.name.startswith(".")]
+    largest = max(p.stat().st_size for p in files)
+    cap = largest - 1
+    monkeypatch.setattr(derive, "MAX_MEDIA_BYTES", cap)
+    monkeypatch.setattr(manifest_mod, "MAX_MEDIA_BYTES", cap)
+    capsys.readouterr()
+    _build(world)
+    files = [p for p in media.rglob("*") if p.is_file() and not p.name.startswith(".")]
+    assert max(p.stat().st_size for p in files) <= cap
+    assert "to stay under" in capsys.readouterr().err
+
+
+def test_oversized_transcript_is_cut_to_fit(world, monkeypatch):
+    import astrobench.publish.manifest as manifest_mod
+
+    monkeypatch.setattr(manifest_mod, "MAX_MEDIA_BYTES", 1200)
+    world["add_model"]("delta-medium", {"california": "missing"}, {},
+                       messages=tuple(f"step {i} " + "x" * 200 for i in range(40)))
+    (world["agent_eval"] / "models.toml").write_text(
+        (world["agent_eval"] / "models.toml").read_text()
+        + '\n[models.delta-medium]\ndevin_model = "d"\nextra_args = []\nprice_in_per_mtok = 1.0\n'
+          'price_cached_per_mtok = 0.1\nprice_out_per_mtok = 2.0\nlabel = "Delta"\nlab = "Lab D"\n')
+    manifest, _ = _build(world)
+    path = world["out_media"] / manifest["transcripts"]["delta-medium"]
+    assert path.stat().st_size <= 1200
+    steps = json.loads(path.read_text())
+    assert steps[0]["role"] == "user" and "truncated" in steps[-1]["text"]
 
 
 def test_build_cli_reports_media_under_public_as_an_error(world, monkeypatch, capsys):

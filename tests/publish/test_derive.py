@@ -176,12 +176,38 @@ def test_write_webp_is_atomic(tmp_path, monkeypatch):
     write_webp(good, target, None, 90)
     before = target.read_bytes()
 
-    def broken_save(self, fp, *args, **kwargs):
-        Path(fp).write_bytes(b"half a file")
+    real_write = Path.write_bytes
+
+    def broken_write(self, data):
+        real_write(self, data[: len(data) // 2])
         raise OSError("disk full")
 
-    monkeypatch.setattr(Image.Image, "save", broken_save)
+    monkeypatch.setattr(Path, "write_bytes", broken_write)
     with pytest.raises(OSError):
         write_webp(good + 255, target, None, 90)
     assert target.read_bytes() == before
     assert [p.name for p in tmp_path.iterdir()] == ["x.webp"]  # no temp file left behind
+
+
+def test_write_webp_fits_under_the_size_cap(tmp_path, capsys):
+    """Media is served by a Vercel function whose response cap is about 4.5 MB: no file may pass the cap."""
+    from astrobench.publish.derive import MAX_MEDIA_BYTES, write_derivative
+
+    assert MAX_MEDIA_BYTES <= 4 * 1024 * 1024
+    rng = np.random.default_rng(0)
+    noise = rng.random((300, 400, 3), dtype=np.float32)  # incompressible
+    roomy = write_derivative(noise, tmp_path / "roomy.webp", None, 92)
+    full = (tmp_path / "roomy.webp").stat().st_size
+    assert roomy == (400, 300) and capsys.readouterr().err == ""
+
+    cap = full // 3
+    size = write_derivative(noise, tmp_path / "capped.webp", None, 92, max_bytes=cap)
+    assert (tmp_path / "capped.webp").stat().st_size <= cap
+    with Image.open(tmp_path / "capped.webp") as im:
+        assert im.size == size
+    assert "capped.webp" in capsys.readouterr().err  # the re-encode is logged
+
+    tiny = 2000  # below what quality alone can reach: the long edge shrinks too
+    size = write_derivative(noise, tmp_path / "tiny.webp", None, 92, max_bytes=tiny)
+    assert (tmp_path / "tiny.webp").stat().st_size <= tiny
+    assert size[0] < 400 and size[0] / size[1] == pytest.approx(4 / 3, rel=0.05)

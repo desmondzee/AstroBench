@@ -37,6 +37,7 @@ from astrobench.publish.derive import (
     HERO_QUALITY,
     INTERMEDIATE_LONG_EDGE,
     INTERMEDIATE_QUALITY,
+    MAX_MEDIA_BYTES,
     RAW_QUALITY,
     VOTE_LONG_EDGE,
     VOTE_QUALITY,
@@ -80,10 +81,12 @@ def check_salt(salt: str | None) -> None:
 
 
 def check_media_root(out_media: Path) -> None:
-    """Raise ValueError if `out_media` lies inside a `public` folder, where Next.js would serve every file as a
-    static asset to anyone, model-labelled ones included. The site serves media only through its route handlers."""
-    if "public" in Path(out_media).absolute().parts:
-        raise ValueError(f"refusing to write media under a public/ folder ({out_media}): files there are served "
+    """Raise ValueError if `out_media` resolves to the site's `site/public/` folder or inside it, where Next.js
+    would serve every file as a static asset to anyone, model-labelled ones included. The site serves media
+    only through its route handlers."""
+    parts = Path(out_media).resolve().parts
+    if any(parts[i:i + 2] == ("site", "public") for i in range(len(parts) - 1)):
+        raise ValueError(f"refusing to write media under site/public/ ({out_media}): files there are served "
                          "to anyone, before they vote; use the private site/media/ (the default)")
 
 
@@ -228,6 +231,11 @@ def _content_hash(path: Path) -> str:
         return hashlib.file_digest(f, "blake2b").hexdigest()
 
 
+def _fits(path: Path) -> bool:
+    """The file exists and is small enough to serve (an older build may have left a larger one)."""
+    return path.is_file() and path.stat().st_size <= MAX_MEDIA_BYTES
+
+
 class _Media:
     """The media root: claims every path written or kept (so stale files can be pruned afterwards) and keeps
     each derivative's source fingerprint in a sidecar, so unchanged derivatives are not regenerated."""
@@ -260,11 +268,11 @@ class _Media:
         return hashlib.sha256(text.encode()).hexdigest()
 
     def fresh(self, rel: str, *sources: Path, params: str = "") -> bool:
-        """Claim `rel`; True if it exists and was made from these exact sources and parameters."""
+        """Claim `rel`; True if it exists, fits the size cap and was made from these exact sources and parameters."""
         path = self.path(rel)
         fp = self.fingerprint(rel, sources, params)
         self.new_state[rel] = fp
-        return not self.force and path.is_file() and self.old_state.get(rel) == fp
+        return not self.force and _fits(path) and self.old_state.get(rel) == fp
 
     def save_state(self) -> None:
         _write_text(self.root / STATE_FILE, json.dumps(self.new_state, indent=0, sort_keys=True) + "\n")
@@ -353,7 +361,7 @@ def _write_intermediates(folder: Path, base: str, media: _Media) -> list[str]:
     fp = media.fingerprint(key, files, f"{INTERMEDIATE_LONG_EDGE}:{INTERMEDIATE_QUALITY}")
     recorded, _, count = media.old_state.get(key, "").partition(":")
     kept = [f"{base}/i/{n}.webp" for n in range(int(count))] if count.isdigit() else []
-    if not media.force and recorded == fp and all((media.root / rel).is_file() for rel in kept):
+    if not media.force and recorded == fp and all(_fits(media.root / rel) for rel in kept):
         media.new_state[key] = f"{fp}:{len(kept)}"
         for rel in kept:
             media.path(rel)
@@ -481,8 +489,28 @@ def _write_text(path: Path, text: str) -> None:
 
 
 def _write_json(path: Path, value, scrubber: Scrubber | None = None) -> None:
+    _write_text(path, _serialised(value, scrubber))
+
+
+def _serialised(value, scrubber: Scrubber | None = None) -> str:
     text = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    _write_text(path, scrubber.serialised(text) if scrubber else text)
+    return scrubber.serialised(text) if scrubber else text
+
+
+def _write_transcript(path: Path, steps: list[dict], scrubber: Scrubber) -> None:
+    """Write a reduced transcript of at most MAX_MEDIA_BYTES, dropping its last steps (with a note) to fit."""
+    text = _serialised(steps, scrubber)
+    total = len(steps)
+    while len(clean(text).encode("utf-8")) > MAX_MEDIA_BYTES and steps:
+        size = len(clean(text).encode("utf-8"))
+        steps = steps[:min(len(steps) - 1, int(len(steps) * MAX_MEDIA_BYTES / size * 0.95))]
+        note = {"role": "other", "text": f"[transcript truncated: {total - len(steps)} more steps not shown]",
+                "tools": []}
+        text = _serialised([*steps, note], scrubber)
+    if len(steps) < total:
+        _log(f"{path.parent.name}: transcript cut to {len(steps)} of {total} steps to stay under "
+             f"{MAX_MEDIA_BYTES} bytes")
+    _write_text(path, text)
 
 
 def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt: str,
@@ -528,7 +556,7 @@ def build(agent_eval: Path, packed: Path, out_data: Path, out_media: Path, salt:
             _log(f"{slug}: log/transcript.json is not valid JSON ({type(e).__name__}); transcript not published")
             continue
         transcripts[slug] = f"runs/{slug}/transcript.json"
-        _write_json(media.path(transcripts[slug]), reduce_transcript(atif, scrubber), scrubber)
+        _write_transcript(media.path(transcripts[slug]), reduce_transcript(atif, scrubber), scrubber)
 
     manifest = {
         "targets": target_entries,

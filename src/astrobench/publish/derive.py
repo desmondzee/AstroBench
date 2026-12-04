@@ -1,6 +1,8 @@
 """Web derivatives: 16-bit images to dithered 8-bit WebP, opaque ids, and stretched raw previews."""
 import hashlib
+import io
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +26,12 @@ DISPLAY_QUALITY = 88
 HERO_QUALITY = 86  # differs from the display image's, so the hero never shares its bytes
 INTERMEDIATE_QUALITY = 80
 RAW_QUALITY = 85
+
+# The site serves media from a Vercel function, whose responses are capped at about 4.5 MB: every media file
+# stays at or under this. An oversized image is re-encoded at lower quality (not below MIN_CAPPED_QUALITY),
+# then made smaller until it fits.
+MAX_MEDIA_BYTES = 4 * 1024 * 1024
+MIN_CAPPED_QUALITY = 70
 
 # 4x4 Bayer matrix; thresholds (B + 0.5) / 16 lie strictly inside (0, 1).
 _BAYER4 = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], dtype=np.float32)
@@ -70,29 +78,63 @@ def _resize(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return out[..., 0] if img.ndim == 2 else out
 
 
-def write_webp(rgb8: np.ndarray, path: Path, long_edge: int | None, quality: int) -> tuple[int, int]:
-    """Write an 8-bit RGB array as WebP, downscaled to `long_edge` if larger; returns the written (w, h)."""
+def _encode(image: Image.Image, quality: int) -> bytes:
+    buf = io.BytesIO()
+    image.save(buf, "WEBP", quality=quality, method=4)
+    return buf.getvalue()
+
+
+def _encode_within(image: Image.Image, quality: int, limit: int, name: str) -> tuple[bytes, tuple[int, int]]:
+    """WebP bytes of at most `limit`: at `quality` if it fits, else at lower qualities (down to
+    MIN_CAPPED_QUALITY), then at that quality with the long edge shrunk step by step. Logs any re-encode."""
+    data = _encode(image, quality)
+    if len(data) <= limit:
+        return data, image.size
+    q = quality
+    while len(data) > limit and q > MIN_CAPPED_QUALITY:
+        q = max(MIN_CAPPED_QUALITY, q - 4)
+        data = _encode(image, q)
+    smaller = image
+    while len(data) > limit and max(smaller.size) > 16:
+        w, h = smaller.size
+        smaller = image.resize((max(1, round(w * 0.85)), max(1, round(h * 0.85))), Image.LANCZOS)
+        image = smaller
+        data = _encode(smaller, q)
+    print(f"[publish] {name}: re-encoded at quality {q}, {smaller.size[0]}x{smaller.size[1]}, "
+          f"to stay under {limit} bytes", file=sys.stderr, flush=True)
+    return data, smaller.size
+
+
+def write_webp(rgb8: np.ndarray, path: Path, long_edge: int | None, quality: int,
+               max_bytes: int | None = None) -> tuple[int, int]:
+    """Write an 8-bit RGB array as WebP, downscaled to `long_edge` if larger; returns the written (w, h).
+
+    The file is at most `max_bytes` (default MAX_MEDIA_BYTES): larger encodings are redone at a lower
+    quality, then smaller, so every file fits in one response of the function that serves it.
+    """
     image = Image.fromarray(np.ascontiguousarray(rgb8, dtype=np.uint8))
     size = _fit(image.size, long_edge)
     if size != image.size:
         image = image.resize(size, Image.LANCZOS)
     path = Path(path)
+    data, size = _encode_within(image, quality, MAX_MEDIA_BYTES if max_bytes is None else max_bytes, path.name)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")  # atomic: never a half-written file at `path`
     try:
-        image.save(tmp, "WEBP", quality=quality, method=4)
+        tmp.write_bytes(data)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
-    return image.size
+    return size
 
 
-def write_derivative(rgb01: np.ndarray, path: Path, long_edge: int | None, quality: int) -> tuple[int, int]:
+def write_derivative(rgb01: np.ndarray, path: Path, long_edge: int | None, quality: int,
+                     max_bytes: int | None = None) -> tuple[int, int]:
     """Resize in float, then dither to 8 bits (dithering before resizing would average the dither away)."""
     rgb = resize01(rgb01, long_edge)
     if rgb.ndim == 2:
         rgb = np.repeat(rgb[..., None], 3, axis=2)
-    return write_webp(to_8bit(rgb), path, None, quality)
+    return write_webp(to_8bit(rgb), path, None, quality, max_bytes)
 
 
 def vote_id(model: str, target: str, salt: str) -> str:
