@@ -5,6 +5,7 @@ import { migrate, pgliteDb, type Db } from "./db";
 import type { VoteIndex } from "./manifest";
 import { pairKey } from "./sampling";
 import { createSession, hashIp, markShown, recordVote, reveal, type Pool } from "./sessions";
+import { accessFrom, UNLOCK_COOKIE, verifyUnlock } from "./unlock";
 
 // Route handlers use the production `getDb()`; point it at the in-memory test database.
 const state = vi.hoisted(() => ({ db: undefined as Db | undefined }));
@@ -473,6 +474,54 @@ describe("reveal", () => {
     if (typeof result === "string") throw new Error(result);
     expect(result.favourite).toBeNull();
     expect(result.picks).toHaveLength(8);
+  });
+
+  it("the reveal route unlocks the gallery only for a complete session", async () => {
+    const s = await newSession("public", "h-unlock");
+    const params = { params: Promise.resolve({ id: s.id }) };
+    const unlockOf = (res: Response) => {
+      const header = res.headers.get("set-cookie");
+      const value = header?.match(new RegExp(`^${UNLOCK_COOKIE}=([^;]+)`))?.[1];
+      return { header, value };
+    };
+
+    for (let idx = 0; idx < 7; idx++) {
+      await recordVote(db, INDEX, { sessionId: s.id, idx, choice: "left" }, "h-unlock", at(idx * 5000));
+      const res = await getReveal(new Request("http://test/reveal"), params);
+      expect(res.status).toBe(403);
+      expect(res.headers.get("set-cookie")).toBeNull();
+    }
+    const missing = await getReveal(new Request("http://test/reveal"), {
+      params: Promise.resolve({ id: "77777777-7777-4777-8777-777777777777" }),
+    });
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("set-cookie")).toBeNull();
+
+    await recordVote(db, INDEX, { sessionId: s.id, idx: 7, choice: "right" }, "h-unlock", at(60_000));
+    const res = await getReveal(new Request("http://test/reveal"), params);
+    expect(res.status).toBe(200);
+    const { header, value } = unlockOf(res);
+    expect(header).toMatch(/; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Lax/);
+    expect(verifyUnlock(value!)).toEqual({ sessionId: s.id });
+    expect(accessFrom(value).unlocked).toBe(true);
+  });
+
+  it("the reveal still answers, without unlocking, when UNLOCK_SECRET is unusable", async () => {
+    const s = await newSession("public", "h-nosecret");
+    for (let idx = 0; idx < s.matchups.length; idx++) {
+      await recordVote(db, INDEX, { sessionId: s.id, idx, choice: "skip" }, "h-nosecret", at(idx * 5000));
+    }
+    vi.stubEnv("UNLOCK_SECRET", "too-short");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await getReveal(new Request("http://test/reveal"), { params: Promise.resolve({ id: s.id }) });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/UNLOCK_SECRET/));
+    } finally {
+      error.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("the reveal route labels models from the manifest", async () => {
