@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element -- display derivatives are pre-sized WebP on the media host */
+/* eslint-disable @next/next/no-img-element -- covers are pre-sized WebP from the media route */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { passingRuns } from "@/lib/content";
@@ -24,7 +24,8 @@ export default function TargetsPage() {
       <ul className={styles.targets}>
         {manifest.targets.map((target) => {
           const passing = passingRuns(manifest, target.slug);
-          const cover = passing[0]?.display ?? target.rawPreviews[0];
+          // Model-neutral only: a passing run's hero copy, or the raw frame. Never a display image.
+          const cover = passing.find((r) => r.hero)?.hero ?? target.rawPreviews[0];
           return (
             <li key={target.slug}>
               <Link href={`/targets/${target.slug}`} className={styles.card}>

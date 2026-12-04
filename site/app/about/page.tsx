@@ -53,7 +53,9 @@ export default function AboutPage() {
           On <Link href="/vote">Vote</Link>, you see two images of the same target from two different
           agents, side by side, with the names hidden and left and right shuffled. You pick the one you
           would rather look at, or say you can&rsquo;t decide. After eight picks, we show you who made
-          them.
+          them. Until then no image on the site is labelled with its agent, so you can&rsquo;t recognise one
+          in a matchup; finishing a round opens the <Link href="/gallery">gallery</Link>, with every
+          agent&rsquo;s images side by side.
         </p>
         <p>
           The <Link href="/leaderboard">leaderboard</Link> fits a Bradley-Terry model to all votes, overall

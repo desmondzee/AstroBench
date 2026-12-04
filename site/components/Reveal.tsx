@@ -1,5 +1,5 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- vote derivatives are pre-sized WebP on the media host; re-encoding them would alter what is judged */
+/* eslint-disable @next/next/no-img-element -- vote derivatives are pre-sized WebP from the media route; re-encoding them would alter what is judged */
 
 import Link from "next/link";
 import { useEffect, useRef } from "react";
@@ -49,7 +49,10 @@ export default function Reveal({ session, reveal, targetNames, onAgain }: Props)
           </>
         )}
         <div className={styles.actions}>
-          <button type="button" className="button" onClick={onAgain}>
+          <Link href="/gallery" className="button">
+            See the full gallery
+          </Link>
+          <button type="button" className="button button-quiet" onClick={onAgain}>
             Vote again
           </button>
           <Link href="/leaderboard" className="button button-quiet">

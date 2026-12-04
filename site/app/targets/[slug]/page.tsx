@@ -1,8 +1,11 @@
-/* eslint-disable @next/next/no-img-element -- display derivatives are pre-sized WebP on the media host */
+/* eslint-disable @next/next/no-img-element -- display derivatives are pre-sized WebP from the media route */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import BeforeAfter, { type Comparison } from "@/components/BeforeAfter";
+import Locked from "@/components/Locked";
+import Unlockable from "@/components/Unlockable";
 import { passingRuns, STATUS_LABELS } from "@/lib/content";
 import { shortName } from "@/lib/format";
 import { CREDIT_URL } from "@/lib/links";
@@ -49,39 +52,50 @@ export default async function TargetPage({ params }: PageProps<"/targets/[slug]"
         <p className="body secondary measure">{target.description}</p>
       </header>
 
-      {comparisons.length > 0 ? (
-        <BeforeAfter comparisons={comparisons} targetName={shortName(target.name)} />
+      {passing.length > 0 ? (
+        <Suspense fallback={<div className={styles.pending} />}>
+          <Unlockable
+            locked={
+              <Locked backdrop={target.rawPreviews[0] && mediaUrl(target.rawPreviews[0])}>
+                {passing.length === 1 ? "One agent’s image" : `${passing.length} agents’ images`} of this target
+                passed the honesty check.
+              </Locked>
+            }
+          >
+            {comparisons.length > 0 && <BeforeAfter comparisons={comparisons} targetName={shortName(target.name)} />}
+            <section className={styles.section} aria-labelledby="passing-title">
+              <h2 id="passing-title" className="h3">
+                Every passing image
+              </h2>
+              <ul className={styles.grid}>
+                {passing.map((run) => {
+                  const model = models.get(run.model);
+                  return (
+                    <li key={run.model}>
+                      <Link href={`/runs/${run.model}/${run.target}`} className={styles.tile}>
+                        <img
+                          src={mediaUrl(run.display)}
+                          alt={`${shortName(target.name)} by ${model?.label ?? run.model}`}
+                          width={run.width}
+                          height={run.height}
+                          loading="lazy"
+                          decoding="async"
+                        />
+                        <span className={`${styles.tileName} body-sm`}>{model?.label ?? run.model}</span>
+                        <span className="label secondary">{model?.lab}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+              <Link href={`/gallery#${target.slug}`} className={`${styles.more} body-sm`}>
+                Compare every agent side by side in the gallery
+              </Link>
+            </section>
+          </Unlockable>
+        </Suspense>
       ) : (
         <p className={`${styles.empty} h3`}>No image of this target has passed the honesty check yet.</p>
-      )}
-
-      {passing.length > 0 && (
-        <section className={styles.section} aria-labelledby="passing-title">
-          <h2 id="passing-title" className="h3">
-            Every passing image
-          </h2>
-          <ul className={styles.grid}>
-            {passing.map((run) => {
-              const model = models.get(run.model);
-              return (
-                <li key={run.model}>
-                  <Link href={`/runs/${run.model}/${run.target}`} className={styles.tile}>
-                    <img
-                      src={mediaUrl(run.display)}
-                      alt={`${shortName(target.name)} by ${model?.label ?? run.model}`}
-                      width={run.width}
-                      height={run.height}
-                      loading="lazy"
-                      decoding="async"
-                    />
-                    <span className={`${styles.tileName} body-sm`}>{model?.label ?? run.model}</span>
-                    <span className="label secondary">{model?.lab}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
       )}
 
       {others.length > 0 && (

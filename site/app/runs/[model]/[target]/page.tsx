@@ -1,9 +1,12 @@
-/* eslint-disable @next/next/no-img-element -- display derivatives are pre-sized WebP on the media host */
+/* eslint-disable @next/next/no-img-element -- display derivatives are pre-sized WebP from the media route */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import Locked from "@/components/Locked";
 import Notes from "@/components/Notes";
 import Transcript from "@/components/Transcript";
+import Unlockable from "@/components/Unlockable";
 import { describeReason, STATUS_LABELS } from "@/lib/content";
 import { formatCost, formatDuration, shortName } from "@/lib/format";
 import { getManifest, mediaUrl, type Manifest } from "@/lib/manifest";
@@ -34,6 +37,8 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
   const { run, info, targetInfo } = found;
 
   const reasons = run.reasons ?? [];
+  // Model-neutral: the target's own raw frame, not the run's (which is warped to the agent's framing).
+  const backdrop = targetInfo.rawPreviews[0] && mediaUrl(targetInfo.rawPreviews[0]);
   const transcript = manifest.transcripts[model];
   const targetCount = manifest.targets.length;
 
@@ -48,16 +53,23 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
       </header>
 
       {run.display ? (
-        <a href={mediaUrl(run.display)} className={styles.final}>
-          <img
-            src={mediaUrl(run.display)}
-            alt={`${targetInfo.name}, final image by ${info.label}`}
-            width={run.width}
-            height={run.height}
-            fetchPriority="high"
-            decoding="async"
-          />
-        </a>
+        // The fallback shows no image and no size: an aspect ratio alone could match a vote image to its model.
+        <Suspense fallback={<div className={styles.pending} />}>
+          <Unlockable
+            locked={<Locked backdrop={backdrop}>This page shows {info.label}&rsquo;s image of the target.</Locked>}
+          >
+            <a href={mediaUrl(run.display)} className={styles.final}>
+              <img
+                src={mediaUrl(run.display)}
+                alt={`${targetInfo.name}, final image by ${info.label}`}
+                width={run.width}
+                height={run.height}
+                fetchPriority="high"
+                decoding="async"
+              />
+            </a>
+          </Unlockable>
+        </Suspense>
       ) : (
         <p className={`${styles.noImage} h3`}>No final image was submitted for this target.</p>
       )}
@@ -116,21 +128,36 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
             Intermediates
           </h2>
           <p className="body-sm secondary">Images the agent saved and looked at along the way, in order.</p>
-          <ol className={styles.strip}>
-            {run.intermediates.map((path, i) => (
-              <li key={path}>
-                <a href={mediaUrl(path)} className={styles.thumb}>
-                  <img src={mediaUrl(path)} alt={`Intermediate ${i + 1}`} loading="lazy" decoding="async" />
-                </a>
-              </li>
-            ))}
-          </ol>
+          <Suspense fallback={null}>
+            <Unlockable locked={<Locked compact>{run.intermediates.length} images, shown once you have voted.</Locked>}>
+              <ol className={styles.strip}>
+                {run.intermediates.map((path, i) => (
+                  <li key={path}>
+                    <a href={mediaUrl(path)} className={styles.thumb}>
+                      <img src={mediaUrl(path)} alt={`Intermediate ${i + 1}`} loading="lazy" decoding="async" />
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </Unlockable>
+          </Suspense>
         </section>
       )}
 
       {transcript && (
         <section className={styles.section}>
-          <Transcript src={mediaUrl(transcript)} note={`The whole session, all ${targetCount} targets`} />
+          <Suspense fallback={null}>
+            <Unlockable
+              locked={
+                <>
+                  <h2 className="h3">Transcript</h2>
+                  <Locked compact>The agent&rsquo;s session transcript is shown once you have voted.</Locked>
+                </>
+              }
+            >
+              <Transcript src={mediaUrl(transcript)} note={`The whole session, all ${targetCount} targets`} />
+            </Unlockable>
+          </Suspense>
         </section>
       )}
     </div>
