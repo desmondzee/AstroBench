@@ -1,5 +1,5 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- display derivatives are pre-sized WebP on the media host */
+/* eslint-disable @next/next/no-img-element -- display derivatives are pre-sized WebP from the media route */
 
 import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import styles from "./BeforeAfter.module.css";

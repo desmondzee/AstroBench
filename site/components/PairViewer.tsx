@@ -1,5 +1,5 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- vote derivatives are pre-sized WebP on the media host; re-encoding them would alter what is judged */
+/* eslint-disable @next/next/no-img-element -- vote derivatives are pre-sized WebP from the media route; re-encoding them would alter what is judged */
 
 import {
   useEffect,
@@ -9,14 +9,17 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { mediaUrl } from "@/lib/media";
 import { fitContain, FULL_VIEW, panBy, pinch, transformFor, zoomAt, type Point, type View } from "@/lib/zoom";
 import styles from "./PairViewer.module.css";
 
 export interface PairImage {
-  id: string;
+  src: string;
+  /** A larger file swapped in once `src` would be upscaled (the vote flow's full-resolution `z/` copy). */
+  zoomSrc?: string;
+  /** Pixel size of `src`. */
   w: number;
   h: number;
+  alt?: string;
 }
 
 type Side = "left" | "right";
@@ -31,8 +34,8 @@ interface Props {
   right: PairImage;
   /** Shown under each image (the pick buttons). */
   captions: Record<Side, ReactNode>;
-  /** Called once both vote images have loaded. */
-  onReady: () => void;
+  /** Called once both images have loaded. */
+  onReady?: () => void;
 }
 
 /** Safari's trackpad pinch event (not in the DOM typings). */
@@ -90,7 +93,7 @@ export default function PairViewer({ left, right, captions, onReady }: Props) {
     onReadyRef.current = onReady;
   });
   useEffect(() => {
-    if (bothLoaded) onReadyRef.current();
+    if (bothLoaded) onReadyRef.current?.();
   }, [bothLoaded]);
 
   /** `side`'s image on screen: client position and size of the fitted image, plus its zoom limits. */
@@ -220,7 +223,7 @@ export default function PairViewer({ left, right, captions, onReady }: Props) {
     if (isTap) toggleOneToOne(side, e.clientX, e.clientY);
   }
 
-  // Once the vote file would be upscaled on this screen, swap in the full-resolution one (and keep it).
+  // Once `src` would be upscaled on this screen, swap in the full-resolution file (and keep it).
   const contentWidth = box ? fitContain(left.w, left.h, box.width, box.height).width : 0;
   const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
   if (!hiRes && view.scale > 1 && view.scale * contentWidth * dpr > left.w) setHiRes(true);
@@ -265,19 +268,19 @@ export default function PairViewer({ left, right, captions, onReady }: Props) {
                       setLoaded((l) => ({ ...l, [side]: true }));
                     }
                   }}
-                  src={mediaUrl(`v/${image.id}.webp`)}
+                  src={image.src}
                   width={image.w}
                   height={image.h}
-                  alt={side === "left" ? "First image" : "Second image"}
+                  alt={image.alt ?? (side === "left" ? "First image" : "Second image")}
                   draggable={false}
                   onLoad={() => setLoaded((l) => ({ ...l, [side]: true }))}
                   onError={() => setFailed((f) => ({ ...f, [side]: true }))}
                 />
-                {hiRes && (
+                {hiRes && image.zoomSrc && (
                   <img
                     className={styles.hiRes}
                     data-loaded={hiResLoaded[side] || undefined}
-                    src={mediaUrl(`z/${image.id}.webp`)}
+                    src={image.zoomSrc}
                     alt=""
                     draggable={false}
                     onLoad={() => setHiResLoaded((l) => ({ ...l, [side]: true }))}

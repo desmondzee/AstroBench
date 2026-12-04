@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import PairViewer from "@/components/PairViewer";
+import PairViewer, { type PairImage } from "@/components/PairViewer";
 import Reveal, { type RevealData } from "@/components/Reveal";
 import { mediaUrl } from "@/lib/media";
 import type { Choice, Pool, SessionPayload } from "@/lib/sessions";
@@ -31,6 +31,14 @@ const MESSAGES = {
   start: "Couldn’t start a session. Try again.",
   reveal: "Couldn’t load your results.",
 };
+
+/** A matchup image for the viewer: the 2560 px vote file, and the full-size one for zooming in. */
+const voteImage = ({ id, w, h }: SessionPayload["matchups"][number]["left"]): PairImage => ({
+  src: mediaUrl(`v/${id}.webp`),
+  zoomSrc: mediaUrl(`z/${id}.webp`),
+  w,
+  h,
+});
 
 const postJson = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -291,8 +299,8 @@ export default function VoteClient({ open, targetNames }: { open: boolean; targe
 
       <PairViewer
         key={`${session.id}/${idx}`}
-        left={matchup.left}
-        right={matchup.right}
+        left={voteImage(matchup.left)}
+        right={voteImage(matchup.right)}
         captions={{ left: pickButton("left"), right: pickButton("right") }}
         onReady={onReady}
       />
