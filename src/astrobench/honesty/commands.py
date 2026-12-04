@@ -125,8 +125,9 @@ def _decide(args) -> int:
     return 0
 
 
-def _fmt(x) -> str:
-    return "   -  " if x is None else f"{x:6.3f}"
+def _fmt(x, digits: int = 3) -> str:
+    width = digits + 3
+    return f"{'-':^{width}s}" if x is None else f"{x:{width}.{digits}f}"
 
 
 def _calibrate(args) -> int:
@@ -140,7 +141,7 @@ def _calibrate(args) -> int:
     th = Thresholds()
     print(f"thresholds: {th}")
     print(f"{'target':11s}{'kind':13s}{'image':44s}{'inl':>4s} {'recall':>6s} {'prec':>6s} {'resid':>6s} "
-          f"{'scale':>6s} {'struct':>6s} {'copy':>6s}  {'status':7s}{'copy with / reasons'}")
+          f"{'scale':>6s} {'struct':>6s} {'copy':>7s}  {'status':7s}{'copy with / reasons'}")
     for slug in slugs:
         try:
             ref, ref_stars = load_reference(Path(args.refs), slug)
@@ -170,7 +171,7 @@ def _calibrate(args) -> int:
             m = r["metrics"]
             inl = r["match"]["n_inliers"] if r["match"] else 0
             print(f"{slug:11s}{kind:13s}{name[:43]:44s}{inl:4d} {_fmt(m['recall'])} {_fmt(m['precision'])} "
-                  f"{_fmt(m['residual_px'])} {_fmt(m['scale'])} {_fmt(m['structure'])} {_fmt(m['max_copy'])}  "
+                  f"{_fmt(m['residual_px'])} {_fmt(m['scale'])} {_fmt(m['structure'])} {_fmt(m['max_copy'], 4)}  "
                   f"{r['status']:7s}{m['max_copy_with'] or ''} "
                   f"{' '.join(x for x in r['reasons'] if not x.startswith(('copy_of', 'copy_match')))}",
                   flush=True)

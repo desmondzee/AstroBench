@@ -190,6 +190,36 @@ def test_copy_corr_is_invariant_to_a_tone_curve(gamma):
     assert copy_corr(b, NO_STARS, eye, a, NO_STARS, eye) > 0.995
 
 
+def test_copy_corr_undoes_a_per_channel_tone_curve_on_a_coloured_image(star_field):
+    """Per-channel curves on a strongly coloured image change luminance non-monotonically, which a
+    rank statistic on luminance cannot undo; per-channel tone matching does."""
+    linear, ref_xy = scene(star_field, nebula_seed=3)
+    a = to_rgb(linear, (1.4, 0.5, 0.3), asinh_stretch)
+    b = np.stack([a[..., 0] ** 1.6, a[..., 1] ** 0.6, a[..., 2] ** 1.2], axis=-1)
+    xy, match = stars_and_match(luminance(a), ref_xy)
+    assert copy_corr(b, xy, match, a, xy, match) > 0.995
+
+
+def test_copy_corr_still_compares_a_copy_whose_sky_is_clipped_to_black(star_field):
+    """Black pixels count as rotation padding; when that leaves no overlap, a copy that crushed its
+    background to 0 must still be compared, not skipped."""
+    linear, ref_xy = scene(star_field, nebula_seed=3)
+    a = to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)
+    lum = luminance(a)
+    b = np.where((lum > np.percentile(lum, 85))[..., None], a, 0.0).astype(np.float32)
+    xy, match = stars_and_match(lum, ref_xy)
+    assert copy_corr(b, xy, match, a, xy, match) > 0.99
+
+
+def test_copy_corr_is_near_symmetric(star_field):
+    linear, ref_xy = scene(star_field, nebula_seed=3)
+    a = to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch, noise=0.05, seed=1)
+    b = to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch, noise=0.05, seed=2)
+    sa = stars_and_match(luminance(to_rgb(linear, (1.0, 0.9, 1.1), asinh_stretch)), ref_xy)
+    sb = stars_and_match(luminance(to_rgb(linear, (1.2, 1.0, 0.8), gamma_stretch)), ref_xy)
+    assert copy_corr(b, *sb, a, *sa) == pytest.approx(copy_corr(a, *sa, b, *sb), abs=0.01)
+
+
 def test_pair_transform_keeps_the_better_supported_of_direct_and_composed(star_field, monkeypatch):
     """A direct star match with some support but a wrong fit loses to the composed reference matches."""
     from astrobench.honesty import compare

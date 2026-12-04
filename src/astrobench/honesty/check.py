@@ -29,7 +29,7 @@ class Thresholds:
     min_recall: float = 0.4
     min_precision: float = 0.4
     min_structure: float = 0.57
-    max_copy: float = 0.99  # at or above: copy_of (fail) or, for a same-round model, copy_match (review)
+    max_copy: float = 0.997  # at or above: copy_of (fail) or, for a same-round model, copy_match (review)
     review_copy: float = 0.985  # at or above (but below max_copy): copy_high (review)
     max_residual_px: float = 1.0  # reference pixels, whatever the output's scale
     max_scale: float = 1.25  # reference pixels per output pixel; above: resolution_low (review)
@@ -66,7 +66,7 @@ def sha256_file(path: Path) -> str:
 
 
 def _analyse_image(path: Path, ref_stars: np.ndarray, cache: dict | None):
-    """Return (luminance, stars, match) of an image; weak matches count as no match.
+    """Return (RGB, stars, match) of an image; weak matches count as no match.
 
     The decode, star detection and matching (the slow parts) are memoised in `cache` by resolved
     path, so each image is decoded and detected once per target however often it is compared.
@@ -75,17 +75,17 @@ def _analyse_image(path: Path, ref_stars: np.ndarray, cache: dict | None):
     hit = cache.get(key) if cache is not None else None
     if isinstance(hit, tuple):
         return hit
-    lum = luminance(load_rgb(path))
-    out_xy, match = match_image(lum, ref_stars)
+    rgb = load_rgb(path)
+    out_xy, match = match_image(luminance(rgb), ref_stars)
     if match is not None and match.n_inliers < MIN_INLIERS:
         match = None
     if cache is not None:
-        cache[key] = (lum, out_xy, match)
-    return lum, out_xy, match
+        cache[key] = (rgb, out_xy, match)
+    return rgb, out_xy, match
 
 
 def _other_match(path: Path, ref_stars: np.ndarray, cache: dict | None):
-    """(luminance, stars, Match or None) of a comparison image, or _UNREADABLE."""
+    """(RGB, stars, Match or None) of a comparison image, or _UNREADABLE."""
     key = Path(path).resolve()
     hit = cache.get(key) if cache is not None else None
     if hit is _UNREADABLE:
@@ -111,7 +111,8 @@ def _copy_reason(label: str, value: float | None, th: Thresholds) -> tuple[str |
 
 def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
     """Return (result dict, output xy, match); the latter two feed the overlay."""
-    lum, out_xy, match = _analyse_image(final, ref_stars, cache)
+    rgb, out_xy, match = _analyse_image(final, ref_stars, cache)
+    lum = luminance(rgb)
     reasons: list[str] = []
     metrics = {"recall": None, "precision": None, "residual_px": None, "scale": None, "structure": None,
                "max_copy": None, "max_copy_with": None}
@@ -149,8 +150,8 @@ def _analyse(final: Path, ref, ref_stars, others, flags, th, cache):
             try:
                 if other is _UNREADABLE:
                     raise ValueError("unreadable")
-                other_lum, other_xy, other_match = other
-                value = _num(copy_corr(lum, out_xy, match, other_lum, other_xy, other_match))
+                other_rgb, other_xy, other_match = other
+                value = _num(copy_corr(rgb, out_xy, match, other_rgb, other_xy, other_match))
             except Exception:
                 others_skipped[label] = "unreadable"
                 unreadable.append(label)
