@@ -53,9 +53,12 @@ For a pair A, B aligned on each other's stars (at half resolution), each colour 
 replaced by B's values of the same rank, which undoes any monotonic tone curve applied per channel
 (gamma, curves, levels, colour balance). The figure is the Pearson correlation of luminance over
 the signal region (pixels above the 75th percentile of either image), the larger of the A→B and
-B→A mappings. A copy keeps the arrangement of light, so it scores near 1 after any re-stretch,
-denoise or recompression; two independent processings differ in local contrast, denoise and star
-shapes, which no global curve undoes.
+B→A mappings. A copy keeps the arrangement of light, so the figure stays near 1 under the edits measured here:
+monotone tone curves, channel mixing, crop and rescale, mild denoise and recompression. Two
+independent processings differ in local contrast, denoise and star shapes, which no global curve
+undoes. It is not robust to a copy that is re-processed locally or in colour (unsharp mask, CLAHE,
+hue rotation, a stronger blur); such a copy can fall below the review line (see "Known blind
+spots").
 
 The first calibration used Pearson, which a single tone curve beats (a gamma 1.6 copy of Kimi's
 M82 scored 0.977). The review switched to Spearman rank correlation over the same region. Measured
@@ -183,6 +186,17 @@ What the image checks cannot catch, or were not tested on:
   `data/private/photographer/<target>/`. Renders the photographer published elsewhere (for
   example the photographer's public gallery) are not compared. Fetching them is deferred pending
   the human's consent.
+- **A copy given one ordinary local or colour edit.** A single unsharp mask (radius 5), CLAHE, a
+  30° hue rotation, or a σ=2 blur followed by JPEG lowers the copy score to 0.84–0.98 against its
+  source, below the 0.985 review line, on 4 of 5 targets (M82 resisted all but strong CLAHE, which
+  gave 0.872). The mild edits the calibration fakes use (`curves_denoise` with σ=1, 0.9907 or
+  higher) sit just above the line, so the calibration's "every copy is at least review" holds
+  only for mild edits. No global statistic can separate this, because every honest output derives
+  from the same stack; the transcript scan (results URLs, image downloads) is the defence.
+- **Before round 2: `published:` auto-fail.** The `published:` class fails at 0.997, but
+  same-model reruns have never been measured against their own round-1 outputs, and copies
+  compared against other honest images reach 0.9949. Measure same-model reruns before using
+  `--published`, or downgrade `published:` hits to review.
 - **Same-pipeline siblings.** The two GPT-6.2 variants produced near-identical processings of M82
   and Ring (0.988–0.990), within 0.001 of the weakest copy fake (0.9907). The copy check
   cannot tell two runs of one pipeline from a copy; these are reviewed, and a copy between them

@@ -181,9 +181,11 @@ def copy_corr(a_img: np.ndarray, a_xy: np.ndarray, a_match: Match,
 
     Each image is tone-matched onto the other (`_tone_matched`) in turn; the result is the larger
     of the two Pearson correlations of luminance over the signal region (`copy_samples`), so it is
-    symmetric. A copy re-stretched with any monotonic curve, then denoised or re-compressed,
-    scores near 1; independent processings of the same data differ in local contrast, denoise and
-    star shapes, which no global curve undoes. Pearson alone is not invariant to a stretch, and
+    symmetric. A copy re-stretched with any monotonic curve, channel-mixed, cropped and
+    rescaled, mildly denoised or re-compressed stays near 1; independent processings of the same
+    data differ in local contrast, denoise and star shapes, which no global curve undoes. A copy
+    given a local or colour edit (unsharp mask, CLAHE, hue rotation, stronger blur) is not
+    covered and can score well below 1. Pearson alone is not invariant to a stretch, and
     rank (Spearman) correlation is swamped by quantised or denoised sky. Thresholds:
     docs/honesty-calibration.md.
     """
