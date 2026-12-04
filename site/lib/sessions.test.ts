@@ -5,7 +5,13 @@ import { migrate, pgliteDb, type Db } from "./db";
 import type { VoteIndex } from "./manifest";
 import { pairKey } from "./sampling";
 import { createSession, hashIp, markShown, recordVote, reveal, type Pool } from "./sessions";
-import { accessFrom, UNLOCK_COOKIE, verifyUnlock } from "./unlock";
+import { accessFrom, OWNER_COOKIE, signOwner, UNLOCK_COOKIE, verifyOwner, verifyUnlock } from "./unlock";
+
+const unlockOf = (res: Response) => {
+  const header = res.headers.get("set-cookie");
+  const value = header?.match(new RegExp(`^${UNLOCK_COOKIE}=([^;]+)`))?.[1];
+  return { header, value };
+};
 
 // Route handlers use the production `getDb()`; point it at the in-memory test database.
 const state = vi.hoisted(() => ({ db: undefined as Db | undefined }));
@@ -476,29 +482,27 @@ describe("reveal", () => {
     expect(result.picks).toHaveLength(8);
   });
 
-  it("the reveal route unlocks the gallery only for a complete session", async () => {
+  it("the reveal route unlocks the gallery only for a complete session, in the browser that voted", async () => {
     const s = await newSession("public", "h-unlock");
+    const owner = { cookie: `${OWNER_COOKIE}=${signOwner(s.id)}` };
     const params = { params: Promise.resolve({ id: s.id }) };
-    const unlockOf = (res: Response) => {
-      const header = res.headers.get("set-cookie");
-      const value = header?.match(new RegExp(`^${UNLOCK_COOKIE}=([^;]+)`))?.[1];
-      return { header, value };
-    };
+    const revealAs = (headers: Record<string, string> = owner) =>
+      getReveal(new Request("http://test/reveal", { headers }), params);
 
     for (let idx = 0; idx < 7; idx++) {
       await recordVote(db, INDEX, { sessionId: s.id, idx, choice: "left" }, "h-unlock", at(idx * 5000));
-      const res = await getReveal(new Request("http://test/reveal"), params);
+      const res = await revealAs();
       expect(res.status).toBe(403);
       expect(res.headers.get("set-cookie")).toBeNull();
     }
-    const missing = await getReveal(new Request("http://test/reveal"), {
+    const missing = await getReveal(new Request("http://test/reveal", { headers: owner }), {
       params: Promise.resolve({ id: "77777777-7777-4777-8777-777777777777" }),
     });
     expect(missing.status).toBe(404);
     expect(missing.headers.get("set-cookie")).toBeNull();
 
     await recordVote(db, INDEX, { sessionId: s.id, idx: 7, choice: "right" }, "h-unlock", at(60_000));
-    const res = await getReveal(new Request("http://test/reveal"), params);
+    const res = await revealAs();
     expect(res.status).toBe(200);
     const { header, value } = unlockOf(res);
     expect(header).toMatch(/; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Lax/);
@@ -506,15 +510,57 @@ describe("reveal", () => {
     expect(accessFrom(value).unlocked).toBe(true);
   });
 
+  it("a finished session's id alone does not unlock another browser", async () => {
+    const s = await newSession("public", "h-shared");
+    const other = await newSession("public", "h-other");
+    for (let idx = 0; idx < s.matchups.length; idx++) {
+      await recordVote(db, INDEX, { sessionId: s.id, idx, choice: "left" }, "h-shared", at(idx * 5000));
+    }
+    const [id, exp] = signOwner(s.id).split(".");
+    for (const cookie of [
+      undefined, // no owner cookie at all
+      `${OWNER_COOKIE}=${signOwner(other.id)}`, // the owner of a different session
+      `${OWNER_COOKIE}=${id}.${exp}.AAAA`, // forged
+      `${UNLOCK_COOKIE}=${signOwner(s.id)}`, // the right value under the wrong name
+    ]) {
+      const res = await getReveal(new Request("http://test/reveal", { headers: cookie ? { cookie } : {} }), {
+        params: Promise.resolve({ id: s.id }),
+      });
+      expect(res.status, cookie).toBe(200); // the names are still revealed: only the unlock is withheld
+      expect(res.headers.get("set-cookie"), cookie).toBeNull();
+    }
+  });
+
+  it("starting a session gives its browser the owner cookie, which the reveal then honours", async () => {
+    const ip = "198.51.100.91";
+    const created = await postSession(jsonRequest("http://test/api/session", { pool: "public" }, ip));
+    const { id, matchups } = await created.json();
+    const setCookie = created.headers.get("set-cookie") ?? "";
+    expect(setCookie).toMatch(new RegExp(`^${OWNER_COOKIE}=[^;]+; Path=/api/session; .*HttpOnly; SameSite=Lax`));
+    const owner = setCookie.split(";")[0];
+    expect(verifyOwner(owner.slice(OWNER_COOKIE.length + 1))).toEqual({ sessionId: id });
+
+    for (let idx = 0; idx < matchups.length; idx++) {
+      await recordVote(db, getVoteIndex(), { sessionId: id, idx, choice: "skip" }, "h-route", at(idx * 5000));
+    }
+    const res = await getReveal(new Request("http://test/reveal", { headers: { cookie: owner } }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(verifyUnlock(unlockOf(res).value!)).toEqual({ sessionId: id });
+  });
+
   it("the reveal still answers, without unlocking, when UNLOCK_SECRET is unusable", async () => {
     const s = await newSession("public", "h-nosecret");
     for (let idx = 0; idx < s.matchups.length; idx++) {
       await recordVote(db, INDEX, { sessionId: s.id, idx, choice: "skip" }, "h-nosecret", at(idx * 5000));
     }
+    const owner = { cookie: `${OWNER_COOKIE}=${signOwner(s.id)}` };
     vi.stubEnv("UNLOCK_SECRET", "too-short");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const res = await getReveal(new Request("http://test/reveal"), { params: Promise.resolve({ id: s.id }) });
+      const res = await getReveal(new Request("http://test/reveal", { headers: owner }), {
+        params: Promise.resolve({ id: s.id }),
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get("set-cookie")).toBeNull();
       expect(error).toHaveBeenCalledWith(expect.stringMatching(/UNLOCK_SECRET/));

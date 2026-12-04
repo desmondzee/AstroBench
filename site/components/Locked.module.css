@@ -1,15 +1,20 @@
-/* A fixed-shape card: its size must not hint at the hidden image's aspect ratio. */
+/* One fixed shape for the locked card and the placeholder shown while the unlock is checked: neither
+   may hint at the hidden image's aspect ratio. */
+
+.card,
+.pending {
+  aspect-ratio: 16 / 9;
+  min-height: 20rem;
+  border-radius: var(--radius-md);
+  background: var(--color-hover);
+}
 
 .card {
   position: relative;
   display: grid;
   place-items: center;
-  aspect-ratio: 16 / 9;
-  min-height: 20rem;
   overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-hover);
+  box-shadow: inset 0 0 0 1px var(--color-border);
 }
 
 .backdrop {

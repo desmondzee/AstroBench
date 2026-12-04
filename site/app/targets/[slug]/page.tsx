@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import BeforeAfter, { type Comparison } from "@/components/BeforeAfter";
-import Locked from "@/components/Locked";
+import Locked, { LockedPending } from "@/components/Locked";
 import Unlockable from "@/components/Unlockable";
 import { passingRuns, STATUS_LABELS } from "@/lib/content";
 import { shortName } from "@/lib/format";
@@ -53,7 +53,7 @@ export default async function TargetPage({ params }: PageProps<"/targets/[slug]"
       </header>
 
       {passing.length > 0 ? (
-        <Suspense fallback={<div className={styles.pending} />}>
+        <Suspense fallback={<LockedPending />}>
           <Unlockable
             locked={
               <Locked backdrop={target.rawPreviews[0] && mediaUrl(target.rawPreviews[0])}>

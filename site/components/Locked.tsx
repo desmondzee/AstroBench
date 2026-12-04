@@ -40,3 +40,8 @@ export default function Locked({ children, backdrop, compact = false }: Props) {
     </div>
   );
 }
+
+/** Holds the place of gated images while the unlock is checked: the locked card's shape, empty. */
+export function LockedPending() {
+  return <div className={styles.pending} />;
+}

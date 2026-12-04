@@ -1,6 +1,6 @@
 import type { Row } from "./bt";
 import { shortName } from "./format";
-import type { Manifest, ModelInfo, Run, RunStatus } from "./manifest";
+import type { Manifest, ModelInfo, Run, RunStatus, Target } from "./manifest";
 import { mediaUrl } from "./media";
 
 /** Runs whose image passed the honesty check, in manifest order. */
@@ -14,12 +14,34 @@ function rankedRows(rows: Row[] | null): Row[] {
 }
 
 /**
- * The home hero: a passing run with a model-neutral hero copy, chosen at random and never by rating, so
- * the home page ties the image to no model and no rank. Null when no run qualifies.
+ * A passing run with a model-neutral hero copy, chosen at random. Candidates are ordered by their salted
+ * hero id, not by manifest order (which follows the public models.toml), so nothing about the pick
+ * points to a model. Null when no run qualifies.
  */
-export function pickHero(manifest: Manifest, rng: () => number = Math.random): Run | null {
-  const candidates = passingRuns(manifest).filter((r) => r.hero);
+function randomHeroRun(runs: Run[], rng: () => number): Run | null {
+  const candidates = runs
+    .filter((r) => r.status === "pass" && r.hero)
+    .sort((a, b) => (a.hero! < b.hero! ? -1 : a.hero! > b.hero! ? 1 : 0));
   return candidates.length > 0 ? candidates[Math.floor(rng() * candidates.length)] : null;
+}
+
+/**
+ * The home hero: a random passing run with a hero copy, never chosen by rating, so the home page ties
+ * the image to no model and no rank.
+ */
+export const pickHero = (manifest: Manifest, rng: () => number = Math.random): Run | null =>
+  randomHeroRun(manifest.runs, rng);
+
+/**
+ * A target's cover while the gallery may be locked: a random passing run's hero copy (never by order or
+ * rank), else the target's raw frame. A media path, or null.
+ */
+export function targetCover(manifest: Manifest, target: Target, rng: () => number = Math.random): string | null {
+  const run = randomHeroRun(
+    manifest.runs.filter((r) => r.target === target.slug),
+    rng,
+  );
+  return run?.hero ?? target.rawPreviews[0] ?? null;
 }
 
 export interface HeroProps {

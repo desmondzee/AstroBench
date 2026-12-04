@@ -11,6 +11,8 @@ vi.mock("next/headers", () => ({
     get: (name: string) => (name === "astrobench_unlock" && state.cookie ? { name, value: state.cookie } : undefined),
   }),
 }));
+// Outside Next, "use cache" is a plain string and cacheLife() has no cache to configure.
+vi.mock("next/cache", () => ({ cacheLife: () => {} }));
 vi.mock("@/lib/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/db")>()),
   getDb: () => {
@@ -141,13 +143,23 @@ describe("while locked", () => {
 });
 
 describe("pages that never show model-labelled images", () => {
-  it("the targets index uses hero copies and raw frames for its covers", async () => {
-    for (const cookie of [undefined, signUnlock(SESSION)]) {
+  it("the targets index covers are random passing runs' hero copies, never the first in order", async () => {
+    const seen = new Set<string>();
+    for (const [cookie, random] of [
+      [undefined, 0],
+      [signUnlock(SESSION), 0],
+      [undefined, 0.99],
+    ] as const) {
       state.cookie = cookie;
-      const html = await render(createElement(TargetsPage));
+      vi.spyOn(Math, "random").mockReturnValue(random);
+      const html = await render(TargetsPage());
+      vi.mocked(Math.random).mockRestore();
       expect(images(html).length).toBe(2);
-      for (const src of images(html)) expect(src).toMatch(NEUTRAL);
+      for (const src of images(html)) expect(src).toMatch(/^\/media\/h\/[0-9a-f]{20}\.webp$/);
+      seen.add(images(html)[0]);
     }
+    // California has two passing images: which one is the cover is up to chance, not manifest order.
+    expect([...seen].sort()).toEqual(["/media/h/aa115f59dc51eafa0aaa.webp", "/media/h/c86b5858929ef87d4cf4.webp"]);
   });
 
   it("the leaderboard ranks models in text only", async () => {

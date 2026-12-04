@@ -3,11 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   accessFrom,
   cookieValue,
+  OWNER_COOKIE,
+  ownerCookie,
+  signOwner,
   signUnlock,
   UNLOCK_COOKIE,
   UNLOCK_MAX_AGE_S,
   unlockCookie,
   unlockSecret,
+  verifyOwner,
   verifyUnlock,
 } from "./unlock";
 
@@ -56,7 +60,7 @@ describe("signUnlock / verifyUnlock", () => {
     const [id, exp, sig] = value.split(".");
     const other = "11111111-2222-4333-8444-555555555555";
     const forged = createHmac("sha256", "not-the-secret-but-long-enough-0123456789")
-      .update(`v1|${id}|${exp}`)
+      .update(`v1|unlock|${id}|${exp}`)
       .digest("base64url");
 
     for (const bad of [
@@ -127,5 +131,25 @@ describe("cookies", () => {
     expect(cookieValue(null, UNLOCK_COOKIE)).toBeUndefined();
     expect(cookieValue(`a=1; ${UNLOCK_COOKIE}=x.y.z; b=2`, UNLOCK_COOKIE)).toBe("x.y.z");
     expect(cookieValue(`x${UNLOCK_COOKIE}=nope`, UNLOCK_COOKIE)).toBeUndefined();
+  });
+});
+
+describe("session owner cookie", () => {
+  it("round-trips the session id, and is never accepted as an unlock (or the reverse)", () => {
+    vi.stubEnv("UNLOCK_SECRET", SECRET);
+    const owner = signOwner(SESSION, NOW);
+    expect(verifyOwner(owner, NOW)).toEqual({ sessionId: SESSION });
+    expect(verifyUnlock(owner, NOW)).toBeNull();
+    expect(accessFrom(owner, NOW).unlocked).toBe(false);
+    expect(verifyOwner(signUnlock(SESSION, NOW), NOW)).toBeNull();
+  });
+
+  it("is HttpOnly, SameSite=Lax and scoped to the session API", () => {
+    vi.stubEnv("NODE_ENV", "test");
+    expect(ownerCookie("abc")).toMatch(
+      new RegExp(`^${OWNER_COOKIE}=abc; Path=/api/session; Max-Age=\\d+; HttpOnly; SameSite=Lax$`),
+    );
+    vi.stubEnv("NODE_ENV", "production");
+    expect(ownerCookie("abc")).toMatch(/; Secure$/);
   });
 });

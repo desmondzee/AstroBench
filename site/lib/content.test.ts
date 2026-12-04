@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Row } from "./bt";
-import { describeReason, heroProps, passingRuns, pickHero, topModels } from "./content";
+import { describeReason, heroProps, passingRuns, pickHero, targetCover, topModels } from "./content";
 import { getManifest, type Manifest } from "./manifest";
 import { mediaUrl } from "./media";
 
@@ -73,13 +73,42 @@ describe("pickHero", () => {
   });
 });
 
+/** The fixture with its runs and models listed in reverse, as a different models.toml order would give. */
+function reordered(m: Manifest): Manifest {
+  return { ...m, runs: [...m.runs].reverse(), models: [...m.models].reverse() };
+}
+
+describe("order independence", () => {
+  const rngs = [0, 0.2, 0.5, 0.7, 0.99].map((x) => () => x);
+
+  it("the hero does not follow manifest (models.toml) order", () => {
+    const m = fixture();
+    for (const rng of rngs) expect(pickHero(reordered(m), rng)).toEqual(pickHero(m, rng));
+  });
+
+  it("a target's cover is a random passing run's hero copy, whatever the manifest order", () => {
+    const m = fixture();
+    const california = m.targets[0];
+    const covers = new Set(rngs.map((rng) => targetCover(m, california, rng)));
+    expect([...covers].sort()).toEqual(["h/aa115f59dc51eafa0aaa.webp", "h/c86b5858929ef87d4cf4.webp"]);
+    for (const rng of rngs) expect(targetCover(reordered(m), california, rng)).toBe(targetCover(m, california, rng));
+  });
+
+  it("a target with no passing hero copy falls back to its raw frame", () => {
+    const m = fixture();
+    m.runs = m.runs.map((r) => ({ ...r, status: r.target === "eagle" ? ("review" as const) : r.status }));
+    expect(targetCover(m, m.targets[1], () => 0.5)).toBe("targets/eagle/raw-L.webp");
+    expect(targetCover(m, { ...m.targets[1], rawPreviews: [] }, () => 0.5)).toBeNull();
+  });
+});
+
 describe("heroProps", () => {
   it("uses only the model-neutral hero path", () => {
     const m = fixture();
     const run = pickHero(m, () => 0)!;
     const props = heroProps(m, run);
     expect(props.src).toBe(mediaUrl(run.hero!));
-    expect(props.caption).toBe("California Nebula");
+    expect(props.caption).toBe(run.target === "eagle" ? "Eagle Nebula" : "California Nebula");
   });
 
   it("has no image rather than falling back to the display path", () => {

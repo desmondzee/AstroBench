@@ -102,14 +102,6 @@
   background: var(--color-hover);
 }
 
-/* Holds the images' place while the unlock is checked; the same fixed shape as the locked card. */
-.pending {
-  aspect-ratio: 16 / 9;
-  min-height: 20rem;
-  border-radius: var(--radius-md);
-  background: var(--color-hover);
-}
-
 .more {
   align-self: flex-start;
   color: var(--color-secondary);

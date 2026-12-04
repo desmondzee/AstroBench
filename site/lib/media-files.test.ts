@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { GET } from "../app/media/[...path]/route";
+import { GET, HEAD } from "../app/media/[...path]/route";
 import { getManifest, getVoteIndex } from "./manifest";
 import { classifyMedia } from "./media-files";
 import { signUnlock, UNLOCK_COOKIE } from "./unlock";
@@ -20,6 +20,9 @@ const LABELLED = [
   "runs/gpt-6-2-sol-medium/transcript.json",
 ];
 
+const BIG = "v/b71e0d5a9c3f28e46d91.webp";
+const BIG_BYTES = 5 * 1024 * 1024;
+
 let media: string;
 beforeAll(() => {
   media = mkdtempSync(path.join(tmpdir(), "astrobench-media-"));
@@ -27,6 +30,8 @@ beforeAll(() => {
     mkdirSync(path.dirname(path.join(media, rel)), { recursive: true });
     writeFileSync(path.join(media, rel), `bytes of ${rel}`);
   }
+  // Bigger than a buffered Vercel function response may be (about 4.5 MB): it has to be streamed.
+  writeFileSync(path.join(media, BIG), Buffer.alloc(BIG_BYTES, 7));
   // Outside the media root, but next to it: must never be reachable.
   writeFileSync(path.join(media, "..", "astrobench-secret.json"), "secret");
 });
@@ -153,6 +158,27 @@ describe("GET /media/[...path]", () => {
       expect(res.status, segments.join("|")).toBe(404);
       expect(await res.text()).not.toMatch(/bytes of|secret/);
     }
+  });
+
+  it("streams files with their length instead of buffering them", async () => {
+    env();
+    const res = await get(BIG);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-length")).toBe(String(BIG_BYTES));
+    const reader = res.body!.getReader();
+    const first = await reader.read();
+    expect(first.value!.byteLength).toBeLessThan(BIG_BYTES); // arrives in chunks, not one buffer
+    let total = first.value!.byteLength;
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) total += chunk.value.byteLength;
+    expect(total).toBe(BIG_BYTES);
+
+    const head = await HEAD(new Request(`http://test/media/${BIG}`, { method: "HEAD" }), {
+      params: Promise.resolve({ path: BIG.split("/") }),
+    });
+    expect([head.status, head.headers.get("content-length"), head.body]).toEqual([200, String(BIG_BYTES), null]);
+
+    const small = await get(VOTE[0]);
+    expect(small.headers.get("content-length")).toBe(String(`bytes of ${VOTE[0]}`.length));
   });
 
   it("is 404 for a known path whose file is missing", async () => {

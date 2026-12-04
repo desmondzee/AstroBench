@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import Locked from "@/components/Locked";
+import Locked, { LockedPending } from "@/components/Locked";
 import Notes from "@/components/Notes";
 import Transcript from "@/components/Transcript";
 import Unlockable from "@/components/Unlockable";
@@ -54,7 +54,7 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
 
       {run.display ? (
         // The fallback shows no image and no size: an aspect ratio alone could match a vote image to its model.
-        <Suspense fallback={<div className={styles.pending} />}>
+        <Suspense fallback={<LockedPending />}>
           <Unlockable
             locked={<Locked backdrop={backdrop}>This page shows {info.label}&rsquo;s image of the target.</Locked>}
           >

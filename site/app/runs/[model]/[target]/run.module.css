@@ -30,14 +30,6 @@
   border-radius: var(--radius-md);
 }
 
-/* Holds the image's place while the unlock is checked; a fixed shape, like the locked card. */
-.pending {
-  aspect-ratio: 16 / 9;
-  min-height: 20rem;
-  border-radius: var(--radius-md);
-  background: var(--color-hover);
-}
-
 .noImage {
   padding-block: calc(var(--spacing) * 16);
   color: var(--color-secondary);

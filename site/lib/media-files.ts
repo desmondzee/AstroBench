@@ -1,5 +1,6 @@
 import "server-only";
-import { readFile } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
+import { Readable } from "node:stream";
 import path from "node:path";
 import type { Manifest, VoteIndex } from "./manifest";
 
@@ -60,19 +61,34 @@ function mediaDir(): string {
   return process.env.SITE_MEDIA_DIR ?? path.join(process.cwd(), "media");
 }
 
-/** The file's bytes, or null if it does not exist inside the media root. */
-export async function readMedia(rel: string): Promise<Buffer | null> {
+export interface MediaFile {
+  /** The file's bytes, read as they are sent: never buffered whole (function responses are size-capped). */
+  stream: ReadableStream<Uint8Array>;
+  size: number;
+}
+
+/** The file as a stream with its size, or null if it is not a file inside the media root. */
+export async function openMedia(rel: string): Promise<MediaFile | null> {
   // Chosen at runtime, like data/: next.config.ts ships media/ with the media route instead.
   const root = path.resolve(/*turbopackIgnore: true*/ mediaDir());
   const file = path.resolve(/*turbopackIgnore: true*/ root, rel);
   if (!file.startsWith(root + path.sep)) return null;
+  let handle: FileHandle;
   try {
-    return await readFile(/*turbopackIgnore: true*/ file);
+    handle = await open(/*turbopackIgnore: true*/ file, "r");
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "EISDIR" || code === "ENOTDIR") return null;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw err;
   }
+  const stat = await handle.stat();
+  if (!stat.isFile()) {
+    await handle.close();
+    return null;
+  }
+  // The stream closes the handle when it ends or is cancelled.
+  const stream = Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array>;
+  return { stream, size: stat.size };
 }
 
 const CONTENT_TYPES: Record<string, string> = {
