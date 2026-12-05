@@ -5,7 +5,7 @@ import pytest
 
 from astrobench.runner import collect as collect_mod
 from astrobench.runner import outputs
-from astrobench.runner.collect import collect, parse_dataset, scrub_emails, scrub_log, scrub_secrets
+from astrobench.runner.collect import collect, parse_dataset, scrub_emails, scrub_log, scrub_secrets, scrub_text
 from astrobench.runner.devin import ModelSpec
 from astrobench.runner.loop import Attempt, RunResult
 from astrobench.runner.outputs import check_outputs
@@ -347,3 +347,26 @@ def test_collect_scrubs_google_credentials_in_an_agy_tool_output(tmp_path, ws):
         for tok in (ACCESS, REFRESH, SECRET, JWT.split(".")[1], "jane.doe"):
             assert tok not in text
     json.loads((out / "log" / "transcript.json").read_text())
+
+
+# Every runner scrub pattern is linear: 100K-char adversarial inputs (agy stdout logs can be tens of MB).
+N_PERF = 100_000
+RUNNER_PERF = [
+    "-eyJ" * (N_PERF // 4), "eyJ" * (N_PERF // 3), "eyJa." * (N_PERF // 5), "eyJa.!" * (N_PERF // 6),
+    "eyJ" + "a" * N_PERF + ".", "ya29." * (N_PERF // 5), "-ya29.a" * (N_PERF // 7), "ya29.a!" * (N_PERF // 7),
+    "1//" * (N_PERF // 3), "-1//a" * (N_PERF // 5), "-GOCSPX-" * (N_PERF // 8), "access_token" + '"' * N_PERF,
+    "id_token:" + " " * N_PERF, "refresh_token=" * (N_PERF // 14), 'id_token="' + '"' * N_PERF + "x",
+    "a" * N_PERF, "a@" + "a." * (N_PERF // 2), "%40a." * (N_PERF // 5), "Organization:" + " " * N_PERF,
+    "windsurf_api_key" + "\\" * N_PERF, "token:" + '"' * N_PERF, "sk-" * (N_PERF // 3),
+]
+
+
+@pytest.mark.parametrize("i", range(len(RUNNER_PERF)))
+def test_runner_scrub_is_linear_on_adversarial_input(i):
+    import time
+
+    text = RUNNER_PERF[i]
+    start = time.perf_counter()
+    scrub_text(text)
+    scrub_log(text)
+    assert time.perf_counter() - start < 1.0, i

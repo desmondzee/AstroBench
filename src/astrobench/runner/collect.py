@@ -16,8 +16,10 @@ from astrobench.runner.usage import Usage, estimate_cost
 
 # Devin prints "Logged in as <email>" / "Organization: <org>" on startup; never publish account details.
 # The same scrubbing applies to every harness's transcript and stdout log.
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
-                      re.IGNORECASE)
+# Starts only at the start of a run of local-part characters (as publish/scrub.py's _EMAIL), so a long run
+# with no `@` is scanned once, not once per position; the leftmost match is the same.
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+(?:@|%40)"
+                      r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}", re.IGNORECASE)
 REDACTED = "<redacted-email>"
 REDACTED_SECRET = "<redacted-secret>"
 _ACCOUNT_LINE = re.compile(r"Logged in as|Organization:")
@@ -28,11 +30,13 @@ _KEYED_TOKEN = re.compile(r"((?:api[_-]?key|key|token)[\\\"']*\s*[:=]\s*[\\\"']*
 _PREFIXED_TOKEN = re.compile(r"\b(?:sk|ws)-[A-Za-z0-9_\-]{24,}")
 # Google OAuth credentials (the agy login): ya29. access tokens, 1// refresh tokens, GOCSPX- client secrets,
 # JWTs (id tokens; header.payload.signature, base64url, starting `eyJ`), and keyed *_token values.
+# Every alternative starts only at the start of a token run (a lookbehind excluding the token's own
+# characters), so each run is scanned once: linear time even on input like "-eyJ" * k.
 _GOOGLE_TOKEN = re.compile(
-    r"\bya29\.[A-Za-z0-9_.\-]{8,}"
-    r"|(?<![\w/])1//[A-Za-z0-9_\-]{20,}"
-    r"|\bGOCSPX-[A-Za-z0-9_\-]+"
-    r"|\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*"
+    r"(?<![A-Za-z0-9_.\-])ya29\.[A-Za-z0-9_.\-]{8,}"
+    r"|(?<![\w/\-])1//[A-Za-z0-9_\-]{20,}"
+    r"|(?<![A-Za-z0-9_\-])GOCSPX-[A-Za-z0-9_\-]+"
+    r"|(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*"
 )
 _KEYED_OAUTH = re.compile(r"((?:access|refresh|id)_token[\\\"']*\s*[:=]\s*[\\\"']*)[^\s\"'\\,}]{16,}",
                           re.IGNORECASE)

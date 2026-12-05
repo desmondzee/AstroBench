@@ -451,3 +451,19 @@ def test_cli_devin_run_json_has_no_new_error_keys(repo, monkeypatch, png_writer,
     run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
     assert not {"record_errors", "transcript_error"} & set(run)
     assert "differs from the checked" not in capsys.readouterr().err
+
+
+def test_cli_any_transcript_conversion_bug_is_recorded_not_raised(repo, monkeypatch, png_writer):
+    import dataclasses
+
+    from astrobench.runner.harness import AGY
+
+    AgyHarness(monkeypatch, ["complete"], png_writer)
+
+    def buggy(ws, model, version):
+        raise TypeError("unhashable type: 'list'")
+
+    monkeypatch.setattr(commands, "harness_for", lambda model: dataclasses.replace(AGY, finalize=buggy))
+    assert _run_agy(repo, "--targets", "ring") == 0
+    run = json.loads((repo / "agent_eval" / "gemini-4-neon-medium" / "run.json").read_text())
+    assert run["transcript_error"] == "transcript conversion failed: TypeError: unhashable type: 'list'"

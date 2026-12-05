@@ -77,7 +77,7 @@ def _finalize(h, ws: Path, model, version: str | None) -> str | None:
     """Run the harness's transcript step; a failure is reported (and returned) instead of ending the run."""
     try:
         h.finalize(ws, model, version)
-    except (OSError, ValueError) as e:
+    except Exception as e:  # a conversion bug must never abort collection
         msg = f"transcript conversion failed: {type(e).__name__}: {e}"
         print(f"[astrobench] warning: {msg}", file=sys.stderr, flush=True)
         return msg

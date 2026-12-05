@@ -482,7 +482,11 @@ PERF = {
     "_FILE_EXTENSION": ["a." * (N // 2)],
     "_BENIGN": ["a" * N + "==", "A=" * (N // 2)],
     "collect": ["windsurf_api_key" + BS * N, "token:" + '"' * N, "key" + BS * N, "sk-" * (N // 3),
-                ("sk-" + "a" * 23 + "!") * (N // 27)],
+                ("sk-" + "a" * 23 + "!") * (N // 27),
+                # Google OAuth patterns (agy): JWT, ya29., 1//, GOCSPX-, keyed *_token
+                "-eyJ" * (N // 4), "eyJ" * (N // 3), "eyJa.!" * (N // 6), "ya29." * (N // 5), "-ya29.a" * (N // 7),
+                "1//" * (N // 3), "-1//a" * (N // 5), "-GOCSPX-" * (N // 8), "access_token" + '"' * N,
+                "id_token:" + " " * N, 'id_token="' + '"' * N + "x"],
 }
 
 
