@@ -41,7 +41,7 @@ describe("home hero markup", () => {
     m.runs = m.runs.map(({ hero: _hero, ...r }) => (void _hero, r));
     const html = render(m, () => 0);
     expect(html).not.toContain("<img");
-    expect(html).toContain("You judge.");
+    expect(html).toContain("Astrophotos processed by AI agents from the same raw data");
     expect(html).toContain('href="/vote"');
   });
 });

@@ -275,7 +275,7 @@ export default function VoteClient({ open, targetNames }: { open: boolean; targe
       <header className={styles.bar}>
         <div className={styles.prompt}>
           <h1 id="vote-prompt" className="body">
-            Which would you rather look at?
+            Which is better?
           </h1>
           <p className="label secondary">{targetNames[matchup.target] ?? matchup.target}</p>
         </div>

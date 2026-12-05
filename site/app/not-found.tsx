@@ -6,8 +6,8 @@ export default function NotFound() {
       <h1 className="h1" style={{ marginBlockEnd: "calc(var(--spacing) * 10)" }}>
         Not found
       </h1>
-      <Link href="/targets" className="button button-quiet">
-        Targets
+      <Link href="/gallery" className="button button-quiet">
+        Gallery
       </Link>
     </div>
   );

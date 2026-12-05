@@ -46,7 +46,7 @@ export default async function Home() {
 
       <section className={`${styles.leaders} container`} aria-labelledby="leaders-title">
         <h2 id="leaders-title" className={`${styles.leadersTitle} label`}>
-          Leading now
+          Top models
         </h2>
         {top.length > 0 ? (
           <>
@@ -66,7 +66,7 @@ export default async function Home() {
             </Link>
           </>
         ) : (
-          <p className="body secondary">Voting just opened.</p>
+          <p className="body secondary">No ratings yet.</p>
         )}
       </section>
     </>

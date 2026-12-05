@@ -47,10 +47,6 @@
   padding-bottom: calc(var(--spacing) * 16);
 }
 
-.headline span {
-  display: block;
-}
-
 .foot {
   display: flex;
   flex-wrap: wrap;

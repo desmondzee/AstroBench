@@ -44,7 +44,7 @@ export default function Reveal({ session, reveal, targetNames, onAgain }: Props)
         ) : (
           <>
             <p className="label secondary">No favourite</p>
-            <h1 className="display">Too close to call.</h1>
+            <h1 className="display">Tie</h1>
           </>
         )}
         <div className={styles.actions}>
@@ -76,7 +76,7 @@ export default function Reveal({ session, reveal, targetNames, onAgain }: Props)
               <p className="body-sm">
                 {pick.choice === "skip" ? (
                   <>
-                    You couldn’t decide between <span className={styles.name}>{label(pick.chosenModel)}</span> and{" "}
+                    Skipped: <span className={styles.name}>{label(pick.chosenModel)}</span> vs{" "}
                     <span className={styles.name}>{label(pick.otherModel)}</span>
                   </>
                 ) : (

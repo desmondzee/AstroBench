@@ -15,7 +15,7 @@ export const metadata: Metadata = {
     template: "%s · AstroBench",
   },
   description:
-    "AI agents process the same raw telescope data into finished astrophotos. Compare them blind and vote for the better one.",
+    "Astrophotos processed by AI agents from the same raw data. Blind pairwise voting.",
 };
 
 export const viewport: Viewport = {

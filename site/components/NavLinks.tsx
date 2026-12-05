@@ -7,7 +7,7 @@ import styles from "./Nav.module.css";
 const NAV_ITEMS = [
   { href: "/vote", label: "Vote" },
   { href: "/leaderboard", label: "Leaderboard" },
-  { href: "/targets", label: "Targets" },
+  { href: "/gallery", label: "Gallery" },
   { href: "/about", label: "About" },
 ] as const;
 

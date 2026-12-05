@@ -24,7 +24,7 @@ export default function HomeHero({ src, alt, caption, width, height }: HeroProps
       )}
       <div className={`${styles.content} container`}>
         <h1 className={`${styles.headline} display`}>
-          <span>Same raw telescope data.</span> <span>Different AI agents.</span> <span>You judge.</span>
+          Astrophotos processed by AI agents from the same raw data
         </h1>
         <div className={styles.foot}>
           <Link href="/vote" className="button">
