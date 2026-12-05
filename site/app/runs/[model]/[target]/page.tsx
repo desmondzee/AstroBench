@@ -71,7 +71,7 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
           </Unlockable>
         </Suspense>
       ) : (
-        <p className={`${styles.noImage} h3`}>No final image was submitted for this target.</p>
+        <p className={`${styles.noImage} h3`}>No final image.</p>
       )}
 
       <dl className={styles.facts}>
