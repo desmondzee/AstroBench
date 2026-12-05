@@ -50,6 +50,7 @@ def test_load_models_reads_toml(tmp_path):
 ROUND_1 = {"claude-opus-5-5-medium", "gpt-6-2-sol-medium", "gemini-4-carbon-medium", "kimi-k3-1-pro-medium",
            "claude-fable-5-2-medium", "gpt-6-2-astra-medium", "grok-4-7-medium"}
 SMOKE = "swe-2-1-medium"
+AGY = {"gemini-4-neon-medium"}  # Antigravity CLI entries (tests/runner/test_agy.py)
 
 
 def _snapshot_prices(cost_summary: str | None) -> tuple[float, float, float]:
@@ -68,8 +69,10 @@ def test_load_models_reads_repo_registry():
     models = load_models(REPO / "agent_eval" / "models.toml")
     snapshot = json.loads((REPO / "agent_eval" / "models.snapshot.json").read_text())
     variants = {v["model_uid"]: v for f in snapshot["families"] for v in f["variants"]}
-    assert set(models) == ROUND_1 | {SMOKE}
-    for spec in models.values():
+    devin_models = {slug: spec for slug, spec in models.items() if spec.harness == "devin"}
+    assert set(devin_models) == ROUND_1 | {SMOKE}
+    assert set(models) - set(devin_models) == AGY
+    for spec in devin_models.values():
         assert spec.devin_model in variants, spec.devin_model
         assert spec.slug == spec.devin_model
         assert spec.extra_args == ()

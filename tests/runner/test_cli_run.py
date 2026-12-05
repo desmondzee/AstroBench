@@ -46,7 +46,7 @@ class Harness:
         t0 = datetime(2026, 12, 2, 23, 0, 0, tzinfo=timezone.utc)
         self.ticks = (t0 + timedelta(minutes=i) for i in range(100))
         monkeypatch.setattr(commands, "_docker", lambda cmd, check=True: self.docker_calls.append(cmd))
-        monkeypatch.setattr(commands, "_devin_version", lambda name: "3000.16.11")
+        monkeypatch.setattr(commands, "_cli_version", lambda name, version_cmd: "3000.16.11")
         monkeypatch.setattr(commands, "_now", lambda: next(self.ticks))
         monkeypatch.setattr(commands, "check_free_space", lambda path, min_free_gb=50: None)
         monkeypatch.setattr(commands, "run_model", self.fake_run_model)
@@ -311,3 +311,85 @@ def test_cli_prepares_export_dir_in_container(repo, monkeypatch, png_writer):
     assert mkdirs and mkdirs[0][-1] == "/workspace/.astrobench"
     name = h.started()[0][h.started()[0].index("--name") + 1]
     assert name.startswith("astrobench-swe-2-1-medium-")
+
+
+# --- Antigravity CLI (agy) models ---
+
+AGY_TURN = (Path(__file__).resolve().parents[1] / "fixtures" / "agy" / "turn1.jsonl").read_text()
+
+
+class AgyHarness(Harness):
+    """Like Harness, but the fake run leaves an agy turn stream (no transcript) as the real loop would."""
+
+    def __init__(self, monkeypatch, statuses, png_writer):
+        super().__init__(monkeypatch, statuses, png_writer)
+        self.version_cmds = []
+        monkeypatch.setattr(commands, "_cli_version",
+                            lambda name, version_cmd: self.version_cmds.append(version_cmd) or "1.5.24")
+
+    def fake_run_model(self, model, workspace, executor, slugs, safety_cap_s):
+        from astrobench.runner import agy
+        from astrobench.runner.loop import ExecResult
+
+        self.executor = executor
+        self.workspaces.append(workspace)
+        status = self.statuses.pop(0)
+        if status == "complete":
+            for s in slugs:
+                self.png_writer(workspace / "output" / s / "final.png")
+        cmd = agy.initial_cmd(model, (workspace / "instruction.md").read_text())
+        agy.record_turn(workspace, cmd, ExecResult(0, AGY_TURN, "", 42.0))
+        return RunResult(status, 42.0, [], 0, check_outputs(workspace, slugs), [])
+
+
+def _run_agy(repo, *extra):
+    return main(["runner", "run", "--model", "gemini-4-neon-medium", "--repo-root", str(repo), *extra])
+
+
+def test_cli_runs_an_agy_model(repo, monkeypatch, png_writer):
+    h = AgyHarness(monkeypatch, ["complete"], png_writer)
+    assert _run_agy(repo, "--targets", "ring") == 0
+    start = h.started()[0]
+    assert start[-1] == "astrobench-agy:latest"
+    assert "astrobench-agy-creds:/home/agent/.agy-auth:ro" in start
+    assert h.version_cmds == [("agy", "--version")] and h.executor.process_name == "agy"
+    dest = repo / "agent_eval" / "gemini-4-neon-medium"
+    run = json.loads((dest / "run.json").read_text())
+    assert run["harness"] == "antigravity-cli" and run["cli_version"] == "1.5.24"
+    assert run["cli_model"] == "gemini-4-neon-medium" and "devin_version" not in run
+    assert run["est_cost_usd"] is None and run["image"] == "astrobench-agy:latest"
+    assert run["usage"] == {"input_tokens": 6488 + 22584, "output_tokens": 277, "cached_tokens": 22584,
+                            "credits": None}
+    assert "usage_error" not in run
+    transcript = json.loads((dest / "log" / "transcript.json").read_text())
+    assert transcript["agent"] == {"name": "antigravity-cli", "version": "1.5.24",
+                                   "model_name": "gemini-4-neon-medium"}
+    assert transcript["steps"][0]["source"] == "user" and "`ring`" in transcript["steps"][0]["message"]
+
+
+def test_cli_agy_image_override(repo, monkeypatch, png_writer):
+    h = AgyHarness(monkeypatch, ["complete"], png_writer)
+    assert _run_agy(repo, "--image", "my-agy:dev") == 0
+    assert h.started()[0][-1] == "my-agy:dev"
+
+
+def test_cli_devin_model_still_uses_devin_image_and_creds(repo, monkeypatch, png_writer):
+    h = Harness(monkeypatch, ["complete"], png_writer)
+    assert _run(repo) == 0
+    start = h.started()[0]
+    assert start[-1] == "astrobench-devin:latest" and "astrobench-devin-creds:/home/agent/.devin-auth:ro" in start
+    run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
+    assert run["harness"] == "devin-cli" and run["devin_version"] == run["cli_version"] == "3000.16.11"
+
+
+def test_cli_collect_rebuilds_agy_transcript_from_stream(repo, monkeypatch, png_writer):
+    h = AgyHarness(monkeypatch, ["complete"], png_writer)
+    assert _run_agy(repo, "--targets", "ring") == 0
+    ws = h.workspaces[0]
+    (ws / ".astrobench" / "transcript.json").unlink()
+    assert main(["runner", "collect", "--model", "gemini-4-neon-medium", "--workspace", str(ws),
+                 "--repo-root", str(repo), "--overwrite"]) == 0
+    dest = repo / "agent_eval" / "gemini-4-neon-medium"
+    run = json.loads((dest / "run.json").read_text())
+    assert run["exit_status"] == "complete" and run["usage"]["output_tokens"] == 277
+    assert json.loads((dest / "log" / "transcript.json").read_text())["agent"]["version"] == "1.5.24"

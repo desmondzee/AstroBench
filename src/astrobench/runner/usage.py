@@ -1,9 +1,9 @@
-"""Token usage from Devin's ATIF-v1.7 export, and estimated API cost."""
+"""Token usage from the run's ATIF-v1.7 transcript (Devin export or converted agy stream), and estimated cost."""
 import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from astrobench.runner.devin import ModelSpec
+from astrobench.runner.models import ModelSpec
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,11 @@ def load_usage(export_path: Path) -> tuple[Usage, str | None]:
         return Usage(0, 0, 0), f"unreadable transcript export: {type(e).__name__}: {e}"
 
 
-def estimate_cost(usage: Usage, model: ModelSpec) -> float:
+def estimate_cost(usage: Usage, model: ModelSpec) -> float | None:
+    """USD estimate from token counts; None when the model has no prices (e.g. not billed per token)."""
+    prices = (model.price_in_per_mtok, model.price_cached_per_mtok, model.price_out_per_mtok)
+    if any(p is None for p in prices):
+        return None
     uncached = max(usage.input_tokens - usage.cached_tokens, 0)
     usd = (uncached * model.price_in_per_mtok
            + usage.cached_tokens * model.price_cached_per_mtok

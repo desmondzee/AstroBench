@@ -1,8 +1,10 @@
 """CLI subcommands for astrobench.runner. Add subparsers here; each sets func=<callable(args) -> int>.
 
-`astrobench runner run --model <slug>`: fresh workspace -> container -> Devin loop -> collect into
-agent_eval/<slug>/. An infrastructure failure (auth, dead container) is retried once in a brand-new
-workspace; the first workspace is left on disk and listed in run.json `previous_attempts`.
+`astrobench runner run --model <slug>`: fresh workspace -> container -> agent loop -> collect into
+agent_eval/<slug>/. The model's `harness` in models.toml (Devin CLI by default, or the Antigravity CLI
+`agy`) picks the CLI, the default image and the credentials volume. An infrastructure failure (auth, dead
+container) is retried once in a brand-new workspace; the first workspace is left on disk and listed in
+run.json `previous_attempts`.
 
 `astrobench runner collect --model <slug> --workspace <path>`: re-collect an existing workspace.
 
@@ -23,10 +25,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from astrobench.runner.collect import TRANSCRIPT_REL, collect, parse_dataset
-from astrobench.runner.devin import EXPORT_PATH, load_models
-from astrobench.runner.docker import DEFAULT_IMAGE, exec_cmd, start_container_cmd, stop_container_cmd
-from astrobench.runner.docker_executor import DockerExecutor, devin_version
+from astrobench.runner.docker import exec_cmd, start_container_cmd, stop_container_cmd
+from astrobench.runner.docker_executor import DockerExecutor, cli_version
+from astrobench.runner.harness import HARNESSES, harness_for
 from astrobench.runner.loop import Attempt, RunResult, run_model
+from astrobench.runner.models import EXPORT_PATH, load_models
 from astrobench.runner.outputs import check_outputs
 from astrobench.runner.usage import load_usage
 from astrobench.runner.workspace import check_free_space, make_workspace, render_instruction
@@ -54,8 +57,8 @@ def _docker(cmd: list[str], check: bool = True) -> None:
     subprocess.run(cmd, check=check, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
 
-def _devin_version(container: str) -> str | None:
-    return devin_version(container)
+def _cli_version(container: str, version_cmd: tuple[str, ...]) -> str | None:
+    return cli_version(container, version_cmd)
 
 
 def _now() -> datetime:
@@ -171,6 +174,8 @@ def run_command(args: argparse.Namespace) -> int:
     runs_root.mkdir(parents=True, exist_ok=True)
     check_free_space(runs_root)
 
+    h = harness_for(model)
+    image = args.image or h.default_image
     cap_s = args.cap_hours * 3600
     previous_attempts: list[dict] = []
     for attempt in range(2):
@@ -182,10 +187,12 @@ def run_command(args: argparse.Namespace) -> int:
         version = None
         with _signals_raise():
             try:
-                _docker(start_container_cmd(container, args.image, ws))
+                _docker(start_container_cmd(container, image, ws, creds_volume=h.creds_volume,
+                                            creds_mount=h.creds_mount))
                 _docker(exec_cmd(container, ["mkdir", "-p", str(Path(EXPORT_PATH).parent)]))
-                version = _devin_version(container)
-                result = run_model(model, ws, DockerExecutor(container), slugs, safety_cap_s=cap_s)
+                version = _cli_version(container, h.version_cmd)
+                executor = DockerExecutor(container, process_name=h.process_name)
+                result = run_model(model, ws, executor, slugs, safety_cap_s=cap_s)
             finally:
                 _remove_container(container)
         # Only infrastructure failures are retried; an exhausted rate limit would just fail again.
@@ -196,10 +203,11 @@ def run_command(args: argparse.Namespace) -> int:
               flush=True)
     ended = _now()
 
+    h.finalize(ws, model, version)  # agy: convert the turn stream into the transcript
     usage, usage_error = load_usage(ws / TRANSCRIPT_REL)
     meta = {
-        "devin_version": version,
-        "image": args.image,
+        "cli_version": version,
+        "image": image,
         "started_at": started.isoformat(),
         "ended_at": ended.isoformat(),
         "infra_retries": len(previous_attempts),
@@ -271,6 +279,7 @@ def collect_command(args: argparse.Namespace) -> int:
     result = RunResult(old.get("exit_status", "recollected"), float(old.get("active_s", 0.0)),
                        list(old.get("pauses", [])), int(old.get("nudges", 0)), check_outputs(ws, slugs),
                        attempts)
+    harness_for(model).finalize(ws, model, old.get("cli_version") or old.get("devin_version"))
     usage, usage_error = load_usage(ws / TRANSCRIPT_REL)
     data_md = ws / "data.md"
     meta = {k: v for k, v in old.items() if k not in _RECOMPUTED}
@@ -293,7 +302,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     run.add_argument("--cap-hours", type=float, default=10.0, help="safety cap on active time (default 10)")
     run.add_argument("--overwrite", action="store_true", help="replace an existing agent_eval/<model>/")
     run.add_argument("--runs-root", help="where workspaces are created (default: <repo>/runs)")
-    run.add_argument("--image", default=DEFAULT_IMAGE, help=f"agent image (default {DEFAULT_IMAGE})")
+    defaults = ", ".join(f"{h.default_image} for {h.name}" for h in HARNESSES.values())
+    run.add_argument("--image", default=None, help=f"agent image (default per harness: {defaults})")
     run.add_argument("--repo-root", help="repo root (default: found from the current directory)")
     run.set_defaults(func=run_command)
 

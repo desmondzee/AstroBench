@@ -237,3 +237,64 @@ def test_collect_uses_given_log_text(tmp_path, ws):
     out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(0, 0, 0), META,
                   log_text="old log\nLogged in as x@y.com\n")
     assert (out / "log" / "stdout.txt").read_text() == "old log\n"
+
+
+# --- harnesses ---
+
+DEVIN_RUN_KEYS = ["model_slug", "devin_model", "cli_model", "extra_args", "harness", "devin_version", "cli_version",
+                  "image", "started_at", "ended_at", "exit_status", "active_s", "pauses", "nudges", "infra_retries",
+                  "usage", "prices_per_mtok", "est_cost_usd", "targets", "dataset", "attempts"]
+
+
+def test_devin_run_json_keeps_its_fields_and_gains_cli_fields(tmp_path, ws):
+    out = collect(ws, tmp_path / "dest", SPEC, _result(ws), Usage(2_000_000, 100_000, 1_000_000), META)
+    run = json.loads((out / "run.json").read_text())
+    assert list(run) == DEVIN_RUN_KEYS
+    assert (run["harness"], run["devin_model"], run["cli_model"]) == ("devin-cli", "claude-opus-5-5-medium",
+                                                                     "claude-opus-5-5-medium")
+    assert run["devin_version"] == run["cli_version"] == "3000.16.11"
+    assert run["prices_per_mtok"] == {"input": 4.0, "cached_input": 0.2, "output": 20.0}
+    assert run["est_cost_usd"] == pytest.approx(6.2) and run["image"] == "astrobench-devin:latest"
+
+
+AGY_SPEC = ModelSpec("g", None, (), harness="agy", cli_model="gemini-4-neon-medium")
+
+
+def test_agy_run_json(tmp_path, ws):
+    meta = {**META, "cli_version": "1.5.24", "image": "astrobench-agy:latest"}
+    del meta["devin_version"]
+    meta["devin_model"] = "stale"  # Devin-only keys from meta never leak into an agy run.json
+    out = collect(ws, tmp_path / "dest", AGY_SPEC, _result(ws), Usage(39158, 298, 30403), meta)
+    run = json.loads((out / "run.json").read_text())
+    assert run["harness"] == "antigravity-cli" and run["cli_model"] == "gemini-4-neon-medium"
+    assert run["cli_version"] == "1.5.24" and run["image"] == "astrobench-agy:latest"
+    assert "devin_model" not in run and "devin_version" not in run
+    assert run["est_cost_usd"] is None
+    assert run["prices_per_mtok"] == {"input": None, "cached_input": None, "output": None}
+    assert run["usage"] == {"input_tokens": 39158, "output_tokens": 298, "cached_tokens": 30403, "credits": None}
+
+
+def test_agy_transcript_and_log_are_scrubbed(tmp_path, ws):
+    from astrobench.runner import agy
+    from astrobench.runner.loop import ExecResult
+
+    tok = "sk-" + "Z9y8_X7w6-" * 3
+    stdout = "".join(json.dumps(e) + "\n" for e in [
+        {"event": "step_update", "step_update": {"conversation_id": "c", "step_index": 0, "state": "DONE",
+                                                 "step_type": "user_input"}},
+        {"event": "step_update", "step_update": {
+            "conversation_id": "c", "step_index": 1, "state": "DONE", "step_type": "tool",
+            "tool_info": {"name": "run_command", "parameters": {"CommandLine": "cat ~/.config"},
+                          "output": f"account: jane.doe@example.com\napi_key = {tok}"}}}])
+    (ws / ".astrobench" / "transcript.json").unlink()
+    cmd = ["agy", "--model", "gemini-4-neon-medium", "-p", "task"]
+    agy.record_turn(ws, cmd, ExecResult(0, stdout, "", 1.0))
+    agy.write_transcript(ws, AGY_SPEC, "1.5.24")
+    result = RunResult("complete", 1.0, [], 0, check_outputs(ws, ["ring"]),
+                       [Attempt("initial", cmd, 0, "ok", 1.0, False, stdout, "")])
+    out = collect(ws, tmp_path / "dest", AGY_SPEC, result, Usage(0, 0, 0), {"cli_version": "1.5.24"})
+    transcript = (out / "log" / "transcript.json").read_text()
+    log = (out / "log" / "stdout.txt").read_text()
+    for text in (transcript, log):
+        assert "jane.doe@example.com" not in text and tok not in text
+    assert json.loads(transcript)["steps"][1]["tool_calls"][0]["function_name"] == "run_command"

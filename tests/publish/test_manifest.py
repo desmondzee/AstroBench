@@ -297,6 +297,7 @@ def test_repo_models_toml_labels_every_model():
         "kimi-k3-1-pro-medium": ("Kimi K3.1 Pro", "Moonshot AI"),
         "grok-4-7-medium": ("Grok 4.7", "xAI"),
         "swe-2-1-medium": ("SWE-2.1", "Cognition"),
+        "gemini-4-neon-medium": ("Gemini 4 Neon", "Google"),
     }
 
 

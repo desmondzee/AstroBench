@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from astrobench.runner import outputs
-from astrobench.runner.devin import EXPORT_PATH, CONTAINER_WORKSPACE, ModelSpec
+from astrobench.runner.harness import harness_for
 from astrobench.runner.loop import RunResult
+from astrobench.runner.models import CONTAINER_WORKSPACE, EXPORT_PATH, ModelSpec
 from astrobench.runner.outputs import check_outputs, deliverable_path, exact_child
 from astrobench.runner.usage import Usage, estimate_cost
 
 # Devin prints "Logged in as <email>" / "Organization: <org>" on startup; never publish account details.
+# The same scrubbing applies to every harness's transcript and stdout log.
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
                       re.IGNORECASE)
 REDACTED = "<redacted-email>"
@@ -170,12 +172,21 @@ def collect(workspace: Path, dest_root: Path, model: ModelSpec, result: RunResul
         (log / "transcript.json").write_text(scrub_text(transcript.read_text(errors="replace")))
     (log / "stdout.txt").write_text(scrub_log(_stdout_log(result) if log_text is None else log_text))
 
-    run = {
-        "model_slug": model.slug,
-        "devin_model": model.devin_model,
+    h = harness_for(model)
+    is_devin = h.name == "devin"
+    cli_version = meta.get("cli_version", meta.get("devin_version"))
+    run = {"model_slug": model.slug}
+    if is_devin:
+        run["devin_model"] = model.devin_model
+    run.update({
+        "cli_model": model.cli_model,
         "extra_args": list(model.extra_args),
-        "harness": "devin-cli",
-        "devin_version": meta.get("devin_version"),
+        "harness": h.run_harness,
+    })
+    if is_devin:
+        run["devin_version"] = cli_version
+    run.update({
+        "cli_version": cli_version,
         "image": meta.get("image"),
         "started_at": meta.get("started_at"),
         "ended_at": meta.get("ended_at"),
@@ -203,8 +214,10 @@ def collect(workspace: Path, dest_root: Path, model: ModelSpec, result: RunResul
              "elapsed_s": a.elapsed_s, "timed_out": a.timed_out}
             for a in result.attempts
         ],
-    }
+    })
     for k, v in meta.items():  # extra context (workspace name, cap, ...) without clobbering the above
+        if not is_devin and k in ("devin_model", "devin_version"):
+            continue  # Devin-only keys never describe another harness's run
         run.setdefault(k, v)
     (dest / "run.json").write_text(json.dumps(run, indent=2) + "\n")
     return dest

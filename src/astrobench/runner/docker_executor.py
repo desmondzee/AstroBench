@@ -1,10 +1,12 @@
-"""Executor that runs the Devin command inside a long-lived container via `docker exec`."""
+"""Executor that runs the agent CLI command inside a long-lived container via `docker exec`."""
 import subprocess
 import time
 from typing import Callable
 
+from astrobench.runner.devin import PROCESS_NAME as DEVIN_PROCESS
+from astrobench.runner.devin import VERSION_CMD as DEVIN_VERSION_CMD
 from astrobench.runner.docker import exec_cmd, running_cmd
-from astrobench.runner.loop import ExecResult
+from astrobench.runner.turns import ExecResult
 
 
 def _text(v: str | bytes | None) -> str:
@@ -15,20 +17,21 @@ def _text(v: str | bytes | None) -> str:
 
 class DockerExecutor:
     def __init__(self, container: str, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, process_name: str = DEVIN_PROCESS):
         self.container = container
+        self.process_name = process_name  # killed inside the container on timeout
         self._run = runner
         self._clock = clock
 
     def run(self, inner_cmd: list[str], timeout_s: float) -> ExecResult:
-        # Capture bytes and decode leniently: Devin/agent output is not guaranteed to be valid UTF-8.
+        # Capture bytes and decode leniently: CLI/agent output is not guaranteed to be valid UTF-8.
         start = self._clock()
         try:
             p = self._run(exec_cmd(self.container, inner_cmd), capture_output=True,
                           stdin=subprocess.DEVNULL, timeout=timeout_s)
         except subprocess.TimeoutExpired as e:
             # Killing `docker exec` does not stop the process inside the container.
-            self._run(exec_cmd(self.container, ["pkill", "-f", "devin"]), capture_output=True,
+            self._run(exec_cmd(self.container, ["pkill", "-f", self.process_name]), capture_output=True,
                       stdin=subprocess.DEVNULL)
             return ExecResult(-1, _text(e.stdout), _text(e.stderr), self._clock() - start, True)
         elapsed = self._clock() - start
@@ -43,7 +46,12 @@ class DockerExecutor:
         return p.returncode == 0 and _text(p.stdout).strip() == "true"
 
 
-def devin_version(container: str, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> str | None:
-    p = runner(exec_cmd(container, ["devin", "--version"]), capture_output=True,
+def cli_version(container: str, version_cmd: tuple[str, ...] | list[str] = DEVIN_VERSION_CMD,
+                runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> str | None:
+    p = runner(exec_cmd(container, list(version_cmd)), capture_output=True,
                stdin=subprocess.DEVNULL, timeout=60)
     return _text(p.stdout).strip() or None if p.returncode == 0 else None
+
+
+def devin_version(container: str, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> str | None:
+    return cli_version(container, DEVIN_VERSION_CMD, runner=runner)

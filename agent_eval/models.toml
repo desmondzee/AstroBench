@@ -5,6 +5,8 @@
 # Prices: USD per 1M tokens, as shown by `devin models list` on 2026-12-02
 #   (snapshot in agent_eval/models.snapshot.json). Used only to estimate cost from token counts.
 # label, lab: the public name and maker shown on the website (after the vote reveal).
+# harness: "devin" (default) or "agy" (Google's Antigravity CLI). agy entries give cli_model (the
+#   `agy --model <id>`) instead of devin_model. Prices are optional: without them est_cost_usd is null.
 
 # --- Round 1 ---
 
@@ -80,3 +82,11 @@ extra_args = []
 price_in_per_mtok = 0.0  # listed as Free
 price_cached_per_mtok = 0.0
 price_out_per_mtok = 0.0
+
+# Antigravity CLI (Google's agent harness). Not billed per token, so no prices: est_cost_usd is null.
+[models.gemini-4-neon-medium]
+label = "Gemini 4 Neon"
+lab = "Google"
+harness = "agy"
+cli_model = "gemini-4-neon-medium"
+extra_args = []

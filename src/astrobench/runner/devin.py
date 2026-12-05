@@ -1,50 +1,30 @@
-"""Model registry and Devin CLI command builders (flags confirmed in the Task 1 spike)."""
-import re
-import tomllib
-from dataclasses import dataclass
+"""Devin CLI harness: command builders (flags confirmed in the Task 1 spike), classifier and prompt check.
+
+The model registry lives in astrobench.runner.models; it is re-exported here for existing callers.
+"""
+import json
 from pathlib import Path
 
-CONTAINER_WORKSPACE = "/workspace"
-EXPORT_PATH = "/workspace/.astrobench/transcript.json"
+from astrobench.runner.models import (  # noqa: F401  (re-exported)
+    CONTAINER_WORKSPACE,
+    EXPORT_PATH,
+    MODEL_SLUG_RE,
+    RESERVED_SLUGS,
+    ModelSpec,
+    load_models,
+    validate_model_slug,
+)
+from astrobench.runner.turns import CONTAINER_GONE, RATE_LIMIT, ExecResult, Kind
 
-# Results go to agent_eval/<slug>/, so a slug must be a plain lowercase name and must not collide
-# with the non-model entries there.
-MODEL_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-RESERVED_SLUGS = frozenset({"runner"})
+NAME = "devin"
+RUN_HARNESS = "devin-cli"  # run.json "harness"
+PROCESS_NAME = "devin"  # pkill -f target inside the container on timeout
+VERSION_CMD = ("devin", "--version")
+DEFAULT_IMAGE = "astrobench-devin:latest"
+CREDS_VOLUME = "astrobench-devin-creds"
+CREDS_MOUNT = "/home/agent/.devin-auth"  # entrypoint.sh copies credentials.toml from here
 
-
-def validate_model_slug(slug: str) -> None:
-    if not MODEL_SLUG_RE.match(slug) or slug in RESERVED_SLUGS:
-        raise ValueError(f"invalid model slug {slug!r}: must match {MODEL_SLUG_RE.pattern} "
-                         f"and not be one of {sorted(RESERVED_SLUGS)}")
-
-
-@dataclass(frozen=True)
-class ModelSpec:
-    slug: str
-    devin_model: str
-    extra_args: tuple[str, ...]
-    price_in_per_mtok: float
-    price_cached_per_mtok: float
-    price_out_per_mtok: float
-
-
-def load_models(path: Path) -> dict[str, ModelSpec]:
-    with open(path, "rb") as f:
-        doc = tomllib.load(f)
-    for slug in doc.get("models", {}):
-        validate_model_slug(slug)
-    return {
-        slug: ModelSpec(
-            slug=slug,
-            devin_model=m["devin_model"],
-            extra_args=tuple(m.get("extra_args", ())),
-            price_in_per_mtok=float(m["price_in_per_mtok"]),
-            price_cached_per_mtok=float(m["price_cached_per_mtok"]),
-            price_out_per_mtok=float(m["price_out_per_mtok"]),
-        )
-        for slug, m in doc.get("models", {}).items()
-    }
+_AUTH_SIGNATURE = "Login canceled"  # spike: exit 1 + "Error: Login canceled" (stdin closed)
 
 
 def _base(model: ModelSpec) -> list[str]:
@@ -64,3 +44,32 @@ def initial_cmd(model: ModelSpec) -> list[str]:
 def resume_cmd(model: ModelSpec, nudge: str) -> list[str]:
     """Continue the most recent session in /workspace (`-c`) with one more non-interactive turn."""
     return [*_base(model), "-c", "-p", nudge]
+
+
+def classify(r: ExecResult) -> Kind:
+    if r.exit_code == 0:
+        return "ok"
+    if not r.container_alive or CONTAINER_GONE.search(r.stderr):
+        return "container_gone"
+    text = f"{r.stdout}\n{r.stderr}"
+    if r.exit_code == 1 and _AUTH_SIGNATURE in text:
+        return "auth_error"
+    # Devin's own error output: stderr, and stdout lines starting with "Error:".
+    error_lines = [line for line in r.stdout.splitlines() if line.startswith("Error:")]
+    if RATE_LIMIT.search("\n".join([r.stderr, *error_lines])):
+        return "rate_limited"
+    return "crashed"
+
+
+def prompt_delivered(workspace: Path) -> bool:
+    """True once Devin's exported session holds the task prompt (a "user" step).
+
+    A turn can be rate-limited before the model ever sees the task; resuming that session with `-c`
+    would send only a nudge, so the loop resends the full instruction until this is true.
+    """
+    path = workspace / Path(EXPORT_PATH).relative_to(CONTAINER_WORKSPACE)
+    try:
+        steps = json.loads(path.read_text(encoding="utf-8")).get("steps") or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any(isinstance(s, dict) and s.get("source") == "user" for s in steps)
