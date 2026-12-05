@@ -47,7 +47,7 @@ export default function AboutPage() {
         </div>
         <div>
           <dt>Harness</dt>
-          <dd>Stock Devin CLI for every model.</dd>
+          <dd>Stock Devin CLI. Gemini 4 Neon: stock Antigravity CLI.</dd>
         </div>
         <div>
           <dt>Data</dt>
