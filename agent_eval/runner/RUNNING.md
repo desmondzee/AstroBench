@@ -26,3 +26,21 @@ uv run astrobench runner run --model <model-slug> 2>&1 | tee runs/<model-slug>.c
 
   Facts from an existing `agent_eval/<model-slug>/run.json` for the same workspace (exit status, timing,
   attempts) and its `log/stdout.txt` are kept; otherwise `exit_status` is `recollected`.
+
+## Antigravity CLI (`agy`) models
+
+Entries with `harness = "agy"` in `agent_eval/models.toml` (e.g. `gemini-4-neon-medium`) run Google's
+Antigravity CLI instead of Devin. One-time setup (image `astrobench-agy:latest` and the credentials volume
+`astrobench-agy-creds`) is in `agy/login.md`. The run command is the same:
+
+```bash
+uv run astrobench runner run --model gemini-4-neon-medium 2>&1 | tee runs/gemini-4-neon-medium.console.log
+```
+
+- `--image` defaults per harness (`astrobench-agy:latest` here).
+- agy writes no transcript file. After every turn the runner appends agy's stream-json output (and the prompt
+  it sent) to `<workspace>/.astrobench/agy-stream.jsonl`, and at the end converts it into
+  `.astrobench/transcript.json`, which is collected, scrubbed and scanned like Devin's. `runner collect`
+  rebuilds it from the stream.
+- Antigravity has five-hour and weekly Gemini quotas: a quota error pauses the run like a Devin rate limit.
+- agy is not billed per token, so `est_cost_usd` is null (token counts are still recorded).
