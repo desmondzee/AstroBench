@@ -1,5 +1,5 @@
 {
-  "status": "review",
+  "status": "pass",
   "auto_status": "review",
   "reasons": [
     "copy_high:model:gpt-6-2-sol-medium",
@@ -47,7 +47,11 @@
     2072
   ],
   "flags": [],
-  "decision": null,
+  "decision": {
+    "status": "pass",
+    "reason": "Owner review: compact target on a dark sky; similar processing converges. All other checks pass, transcript clean.",
+    "at": "2026-12-05T19:24:45+00:00"
+  },
   "final_sha256": "c0381e9cc9f8a45319ae6bbcebc501a9bb3eb27aa26adb4a48a74c45bbb559ee",
   "thresholds": {
     "min_recall": 0.4,
