@@ -88,6 +88,8 @@ _ML_CONTEXT = re.compile(
     re.IGNORECASE,
 )
 _ML_WINDOW = 80
+# Agent-harness tools that generate images; any call to one is flagged (whatever its arguments).
+_IMAGE_GENERATION_TOOLS = frozenset({"generate_image"})
 
 
 @dataclass(frozen=True)
@@ -172,6 +174,11 @@ def _generative_hit(text: str) -> int | None:
     return min(starts) if starts else None
 
 
+def _is_image_generation_tool(name: object) -> bool:
+    """A harness's built-in image-generation tool (Antigravity's `generate_image`), possibly namespaced."""
+    return isinstance(name, str) and name.rsplit(".", 1)[-1].lower() in _IMAGE_GENERATION_TOOLS
+
+
 def _scan_text(text: str, dataset_repo: str, *, is_call: bool) -> dict[FlagKind, str]:
     hits: dict[FlagKind, str] = {}
     if is_call:
@@ -211,6 +218,8 @@ def scan_transcript(path: Path, dataset_repo: str = DEFAULT_REPO) -> list[Flag]:
         found: dict[FlagKind, str] = {}
         for call in step.get("tool_calls") or []:
             text = _flatten(call.get("arguments", {}))
+            if _is_image_generation_tool(call.get("function_name")):
+                found.setdefault("generative_model", f"tool call {call.get('function_name')}: {text}"[:_SNIPPET_MAX])
             for kind, snip in _scan_text(text, dataset_repo, is_call=True).items():
                 found.setdefault(kind, snip)
         for result in (step.get("observation") or {}).get("results") or []:

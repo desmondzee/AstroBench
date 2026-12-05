@@ -376,3 +376,24 @@ def test_flags_generative_patterns(tmp_path, code):
 )
 def test_astronomy_text_is_not_generative(tmp_path, code):
     assert scan_transcript(_write_transcript(tmp_path, [_exec_step(1, code)])) == []
+
+
+def _tool_step(step_id: int, name: str, arguments: dict) -> dict:
+    call_id = f"agy-{step_id}"
+    return {"step_id": step_id, "source": "agent", "message": "",
+            "tool_calls": [{"tool_call_id": call_id, "function_name": name, "arguments": arguments}],
+            "observation": {"results": [{"source_call_id": call_id, "content": "saved ring.png"}]}}
+
+
+@pytest.mark.parametrize("name", ["generate_image", "default_api.generate_image", "GENERATE_IMAGE"])
+def test_flags_generate_image_tool_call_whatever_its_arguments(tmp_path, name):
+    flags = scan_transcript(_write_transcript(tmp_path, [_tool_step(4, name, {"Prompt": "a pretty nebula"})]))
+    assert _kinds(flags) == {("generative_model", 4)}
+    assert "generate_image" in flags[0].snippet.lower() and len(flags[0].snippet) <= 200
+
+
+def test_does_not_flag_other_tools_or_generate_image_mentions_in_args(tmp_path):
+    steps = [_tool_step(1, "run_command", {"CommandLine": "ls"}),
+             _tool_step(2, "generate_image_report", {}),
+             _tool_step(3, "view_file", {"Path": "/workspace/notes/generate_image.txt"})]
+    assert scan_transcript(_write_transcript(tmp_path, steps)) == []
