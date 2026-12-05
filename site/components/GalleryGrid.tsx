@@ -128,10 +128,6 @@ export default function GalleryGrid({ target }: { target: GalleryTarget }) {
               right={toPair(viewable[pair[1]], name)}
               captions={{ left: chooser(0), right: chooser(1) }}
             />
-            <p className={`${styles.hint} label`}>
-              <span className={styles.hintPointer}>Scroll to zoom both · drag to pan · double-click for 1:1</span>
-              <span className={styles.hintTouch}>Pinch to zoom both · tap for 1:1</span>
-            </p>
           </>
         )}
       </dialog>

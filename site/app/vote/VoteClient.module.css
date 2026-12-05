@@ -153,24 +153,6 @@
   text-align: center;
 }
 
-.hint {
-  color: var(--color-faint);
-}
-
-.hintTouch {
-  display: none;
-}
-
-@media (hover: none) {
-  .hintPointer {
-    display: none;
-  }
-
-  .hintTouch {
-    display: inline;
-  }
-}
-
 @media (min-width: 48rem) and (hover: hover) {
   .key {
     display: inline;

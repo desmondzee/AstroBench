@@ -169,10 +169,6 @@
   color: var(--color-secondary);
 }
 
-.note {
-  margin-top: calc(var(--spacing) * 8);
-}
-
 .updated {
   margin-top: calc(var(--spacing) * 2);
   color: var(--color-faint);

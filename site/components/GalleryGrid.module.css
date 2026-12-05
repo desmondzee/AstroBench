@@ -127,24 +127,6 @@
   background: var(--color-bg);
 }
 
-.hint {
-  color: var(--color-faint);
-}
-
-.hintTouch {
-  display: none;
-}
-
-@media (hover: none) {
-  .hintPointer {
-    display: none;
-  }
-
-  .hintTouch {
-    display: inline;
-  }
-}
-
 .srOnly {
   position: absolute;
   width: 1px;

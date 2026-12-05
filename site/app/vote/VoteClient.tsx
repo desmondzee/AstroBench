@@ -308,10 +308,6 @@ export default function VoteClient({ open, targetNames }: { open: boolean; targe
         <p className={`${styles.notice} label`} role="status">
           {notice}
         </p>
-        <p className={`${styles.hint} label`}>
-          <span className={styles.hintPointer}>Scroll to zoom both · drag to pan · double-click for 1:1</span>
-          <span className={styles.hintTouch}>Pinch to zoom both · tap for 1:1</span>
-        </p>
       </footer>
     </section>
   );

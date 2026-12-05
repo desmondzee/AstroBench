@@ -92,12 +92,7 @@ async function Board({ searchParams }: { searchParams: SearchParams }) {
       </div>
 
       {hasRows ? (
-        <>
-          <RatingsTable rows={rows} models={models} />
-          <p className={`${styles.note} label secondary`}>
-            Cost is an API-equivalent estimate.
-          </p>
-        </>
+        <RatingsTable rows={rows} models={models} />
       ) : (
         <p className="h3 secondary">No votes yet.</p>
       )}
