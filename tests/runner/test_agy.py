@@ -176,39 +176,49 @@ def test_classify_crashed_otherwise():
 
 # --- stream file ---
 
+@pytest.fixture
+def rws(tmp_path):
+    """A run workspace under a runs root (its agy record goes next to it)."""
+    ws = tmp_path / "runs" / "m-20261205-000000"
+    ws.mkdir(parents=True)
+    return ws
+
+
 def _record(ws, cmd, stdout, exit_code=0):
     agy.record_turn(ws, cmd, ExecResult(exit_code, stdout, "", 1.0))
 
 
-def test_record_turn_appends_prompt_line_then_raw_stdout(tmp_path):
-    _record(tmp_path, [*BASE, "-p", "task"], TURN1)
-    _record(tmp_path, [*BASE, "-c", "-p", "nudge"], TURN2.rstrip("\n"))
-    lines = (tmp_path / ".astrobench" / "agy-stream.jsonl").read_text().splitlines()
+def test_record_turn_appends_prompt_line_then_raw_stdout(rws):
+    _record(rws, [*BASE, "-p", "task"], TURN1)
+    _record(rws, [*BASE, "-c", "-p", "nudge"], TURN2.rstrip("\n"))
+    assert agy.stream_path(rws) == rws.parent / f"{rws.name}.agy" / "agy-stream.jsonl"
+    assert list(rws.iterdir()) == []  # nothing written inside the workspace (the container's bind mount)
+    lines = agy.stream_path(rws).read_text().splitlines()
     assert json.loads(lines[0])["event"] == "astrobench_turn" and json.loads(lines[0])["prompt"] == "task"
     assert lines[1:13] == TURN1.splitlines()
     assert json.loads(lines[13])["prompt"] == "nudge" and lines[14:] == TURN2.splitlines()
 
 
-def test_prompt_delivered_needs_a_done_user_input(tmp_path):
-    assert not agy.prompt_delivered(tmp_path)
-    _record(tmp_path, [*BASE, "-p", "task"], "Authentication required.\n", exit_code=1)
-    assert not agy.prompt_delivered(tmp_path)
-    _record(tmp_path, [*BASE, "-p", "task"], ndjson(step(0, "user_input", state="ACTIVE")))
-    assert not agy.prompt_delivered(tmp_path)
-    _record(tmp_path, [*BASE, "-p", "task"], TURN1)
-    assert agy.prompt_delivered(tmp_path)
+def test_prompt_delivered_needs_a_done_user_input(rws):
+    assert not agy.prompt_delivered(rws)
+    _record(rws, [*BASE, "-p", "task"], "Authentication required.\n", exit_code=1)
+    assert not agy.prompt_delivered(rws)
+    _record(rws, [*BASE, "-p", "task"], ndjson(step(0, "user_input", state="ACTIVE")))
+    assert not agy.prompt_delivered(rws)
+    _record(rws, [*BASE, "-p", "task"], TURN1)
+    assert agy.prompt_delivered(rws)
 
 
 # --- stream -> ATIF ---
 
-def _sample_stream(tmp_path) -> Path:
-    _record(tmp_path, [*BASE, "-p", "Write hello to a.txt, read it back, and say it."], TURN1)
-    _record(tmp_path, [*BASE, "-c", "-p", "Say it again."], TURN2)
-    return tmp_path
+def _sample_stream(workspace) -> str:
+    _record(workspace, [*BASE, "-p", "Write hello to a.txt, read it back, and say it."], TURN1)
+    _record(workspace, [*BASE, "-c", "-p", "Say it again."], TURN2)
+    return agy.stream_path(workspace).read_text()
 
 
-def test_atif_from_real_sample_turns(tmp_path):
-    doc = agy.stream_to_atif((_sample_stream(tmp_path) / agy.STREAM_REL).read_text(), "gemini-4-neon-medium",
+def test_atif_from_real_sample_turns(rws):
+    doc = agy.stream_to_atif(_sample_stream(rws), "gemini-4-neon-medium",
                              "1.5.24")
     assert doc["schema_version"] == "ATIF-v1.7"
     assert doc["session_id"] == "aa5bcaa1-d0ac-4f45-81e9-9d974a08d7a3"
@@ -234,25 +244,28 @@ def test_atif_from_real_sample_turns(tmp_path):
     assert steps[3]["observation"]["results"][0]["content"] == "1 lines, 6 bytes"
     assert doc["final_metrics"] == {"total_prompt_tokens": 8755 + 30403, "total_completion_tokens": 298,
                                     "total_cached_tokens": 30403, "total_steps": 8}
-    assert doc["extra"] == {"unparsed_lines": 0}
+    final = json.loads(TURN2.splitlines()[-1])["result"]["usage"]
+    assert doc["extra"] == {"unparsed_lines": 0, "result_usage": {"aa5bcaa1-d0ac-4f45-81e9-9d974a08d7a3": final}}
 
 
-def test_atif_usage_matches_agy_cumulative_result(tmp_path):
+def test_atif_usage_matches_agy_cumulative_result(rws):
     """The per-step sums equal the conversation's own cumulative result usage from the second turn."""
     final = json.loads(TURN2.splitlines()[-1])["result"]["usage"]
-    doc = agy.stream_to_atif((_sample_stream(tmp_path) / agy.STREAM_REL).read_text())
+    doc = agy.stream_to_atif(_sample_stream(rws))
     m = doc["final_metrics"]
     assert m["total_prompt_tokens"] == final["input_tokens"] + final["cache_read_tokens"]
     assert m["total_completion_tokens"] == final["output_tokens"]
     assert doc["agent"]["model_name"] == "gemini-4-neon-low"  # from init when no model is given
 
 
-def test_write_transcript_and_usage(tmp_path):
-    assert agy.write_transcript(tmp_path, SPEC, "1.5.24") is False
-    assert not (tmp_path / ".astrobench" / "transcript.json").exists()
-    _sample_stream(tmp_path)
-    assert agy.write_transcript(tmp_path, SPEC, "1.5.24") is True
-    assert load_usage(tmp_path / ".astrobench" / "transcript.json") == (Usage(39158, 298, 30403, None), None)
+def test_write_transcript_and_usage(rws):
+    assert agy.write_transcript(rws, SPEC, "1.5.24") is False
+    assert not agy.transcript_path(rws).exists()
+    _sample_stream(rws)
+    assert agy.write_transcript(rws, SPEC, "1.5.24") is True
+    assert AGY.transcript_path(rws) == rws.parent / f"{rws.name}.agy" / "transcript.json"
+    assert load_usage(AGY.transcript_path(rws)) == (Usage(39158, 298, 30403, None), None)
+    assert list(rws.iterdir()) == []
 
 
 def test_atif_dedupes_usage_skips_bad_lines_and_keeps_unfinished_tools():
@@ -283,8 +296,8 @@ def test_atif_drops_prompt_of_undelivered_turn():
     assert doc["extra"]["unparsed_lines"] == 1
 
 
-def test_converted_transcript_publishes_like_devin(tmp_path):
-    doc = agy.stream_to_atif((_sample_stream(tmp_path) / agy.STREAM_REL).read_text())
+def test_converted_transcript_publishes_like_devin(rws):
+    doc = agy.stream_to_atif(_sample_stream(rws))
     reduced = reduce_transcript(doc)
     assert [s["role"] for s in reduced] == ["user", "agent", "tool", "agent", "tool", "agent", "user", "agent"]
     assert reduced[1]["tools"] == [{"name": "run_command", "args": {"CommandLine": "echo hello > a.txt"}}]
@@ -309,9 +322,10 @@ class FakeAgy:
 
 @pytest.fixture
 def ws(tmp_path):
-    (tmp_path / "output").mkdir()
-    (tmp_path / "instruction.md").write_text("# The task\n")
-    return tmp_path
+    ws = tmp_path / "ws"
+    (ws / "output").mkdir(parents=True)
+    (ws / "instruction.md").write_text("# The task\n")
+    return ws
 
 
 def test_run_model_initial_nudge_complete(ws, png_writer):
@@ -328,7 +342,7 @@ def test_run_model_initial_nudge_complete(ws, png_writer):
     assert [a.action for a in r.attempts] == ["initial", "nudge"]
 
     AGY.finalize(ws, SPEC, "1.5.24")
-    doc = json.loads((ws / ".astrobench" / "transcript.json").read_text())
+    doc = json.loads(agy.transcript_path(ws).read_text())
     assert [(s["source"], s["message"][:9]) for s in doc["steps"]] == [
         ("user", "# The tas"), ("agent", "done"), ("user", NUDGE_PREFIX[:9]), ("agent", "done")]
     assert doc["final_metrics"]["total_prompt_tokens"] == 100 + 50 + 200 + 70
@@ -412,3 +426,169 @@ def test_devin_harness_commands_are_unchanged(tmp_path):
     DEVIN.after_turn(tmp_path, common, ok("x"))
     DEVIN.finalize(tmp_path, spec, "1")
     assert list(tmp_path.iterdir()) == []  # Devin hooks never touch the workspace
+
+
+# --- fix round 1: runner-owned record, symlinks, failures, content of other steps, quota check ---
+
+def test_record_refuses_symlinked_record_dir_and_stream(rws, tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    agy.record_dir(rws).symlink_to(target)
+    with pytest.raises(OSError):
+        _record(rws, [*BASE, "-p", "task"], TURN1)
+    assert list(target.iterdir()) == []
+    agy.record_dir(rws).unlink()
+    agy.record_dir(rws).mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    agy.stream_path(rws).symlink_to(victim)
+    with pytest.raises(OSError):
+        _record(rws, [*BASE, "-p", "task"], TURN1)
+    assert victim.read_text() == "keep"
+
+
+def test_write_transcript_replaces_a_symlink_instead_of_following_it(rws, tmp_path):
+    _sample_stream(rws)
+    victim = tmp_path / "other-model-transcript.json"
+    victim.write_text("committed transcript")
+    agy.transcript_path(rws).symlink_to(victim)
+    assert agy.write_transcript(rws, SPEC, "1.5.24")
+    assert victim.read_text() == "committed transcript"
+    assert not agy.transcript_path(rws).is_symlink()
+    assert json.loads(agy.transcript_path(rws).read_text())["final_metrics"]["total_completion_tokens"] == 298
+
+
+def test_workspace_files_planted_by_the_agent_are_ignored(rws):
+    (rws / ".astrobench").mkdir()
+    (rws / ".astrobench" / "agy-stream.jsonl").write_text(TURN1)
+    (rws / ".astrobench" / "transcript.json").write_text('{"final_metrics": {"total_prompt_tokens": 1}}')
+    assert not agy.prompt_delivered(rws)
+    assert agy.write_transcript(rws, SPEC, "1") is False
+
+
+def test_loop_survives_a_failed_record_and_reports_it(ws, png_writer):
+    agy.record_dir(ws).write_text("not a directory")
+    ex = FakeAgy([(ok(turn(0)), lambda: [png_writer(ws / "output" / s / "final.png") for s in SLUGS])])
+    r = run_model(SPEC, ws, ex, SLUGS, sleep=lambda s: None)
+    assert r.exit_status == "complete" and len(r.record_errors) == 1 and "turn 1" in r.record_errors[0]
+    assert r.attempts[0].stdout == turn(0)  # the turn's output is still kept for log/stdout.txt
+
+
+def test_tool_steps_of_any_type_and_content_of_unknown_steps_are_kept():
+    text = ndjson(
+        {"event": "astrobench_turn", "prompt": "go"}, step(0, "user_input"),
+        step(1, "browser", state="ACTIVE", tool_name="open_browser_url",
+             tool_info={"name": "open_browser_url", "parameters": {"Url": "https://example.org/m31_final.jpg"}}),
+        step(1, "browser", tool_info={"name": "open_browser_url", "output": "opened"}),
+        step(2, "subagent", state="ACTIVE", text_delta="running "),
+        step(2, "subagent", text_delta="curl", detail={"command": "curl -sO https://example.org/m31.jpg"}),
+        step(3, "planner"),  # no content
+        step(4, "error_message", text_delta="quota hit"),
+    )
+    doc = agy.stream_to_atif(text)
+    steps = doc["steps"]
+    assert steps[1]["tool_calls"][0] == {"tool_call_id": "agy-1", "function_name": "open_browser_url",
+                                         "arguments": {"Url": "https://example.org/m31_final.jpg"}}
+    assert steps[1]["observation"]["results"][0]["content"] == "opened"
+    sub = steps[2]
+    assert sub["source"] == "agent" and sub["message"] == "running curl"
+    assert sub["tool_calls"][0]["function_name"] == "subagent"
+    assert "curl -sO https://example.org/m31.jpg" in json.dumps(sub["tool_calls"][0]["arguments"])
+    assert (steps[3]["source"], steps[3]["message"]) == ("system", "planner")
+    assert (steps[4]["source"], steps[4]["message"]) == ("system", "error_message: quota hit")
+    assert doc["extra"]["unknown_step_types"] == {"subagent": 1, "planner": 1}
+
+
+def test_unknown_step_content_reaches_the_honesty_scan(tmp_path):
+    from astrobench.honesty.transcript import scan_transcript
+
+    text = ndjson(step(0, "user_input"),
+                  step(2, "subagent", detail={"command": "curl -sO https://example.org/m31_final.jpg"}))
+    path = tmp_path / "t.json"
+    path.write_text(json.dumps(agy.stream_to_atif(text)))
+    assert {f.kind for f in scan_transcript(path)} == {"image_download"}
+
+
+def test_usage_falls_back_to_result_when_steps_are_cut_off():
+    text = ndjson(step(1, "agent_response", usage={"input_tokens": 10, "output_tokens": 1, "cache_read_tokens": 0}),
+                  step(2, "agent_response", state="ACTIVE", text_delta="x"),  # never DONE
+                  result("ERROR", usage={"input_tokens": 30, "output_tokens": 5, "cache_read_tokens": 4}))
+    doc = agy.stream_to_atif(text)
+    assert doc["final_metrics"]["total_prompt_tokens"] == 34 and doc["final_metrics"]["total_completion_tokens"] == 5
+    assert doc["extra"]["usage_from_result"] == [CONV]
+
+
+def test_timed_out_turn_with_cut_off_line_is_not_auth():
+    partial = '{"event":"step_update","step_update":{"tool_info":{"output":"Please sign in to download the M31 mosaic'
+    r = ExecResult(-1, partial, "", 3600.0, timed_out=True)
+    assert agy.classify(r) == "crashed"
+
+
+def test_timed_out_run_is_safety_cap_not_infra(ws):
+    partial = '{"x": "Please sign in'
+    ex = FakeAgy([(ExecResult(-1, partial, "", 36000.0, timed_out=True), None)])
+    assert run_model(SPEC, ws, ex, SLUGS, sleep=lambda s: None).exit_status == "safety_cap"
+
+
+@pytest.mark.parametrize("err", ["Error: context window exhausted", "max steps limit reached"])
+def test_non_quota_exhaustion_is_a_crash(err):
+    assert agy.classify(fail(1, err=err)) == "crashed"
+
+
+USAGE_OK = ("Gemini Models\tFive Hour Limit Remaining\t42%\t2026-12-05T21:00:00Z\n"
+            "Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-11T16:35:06Z\n")
+USAGE_OUT = USAGE_OK.replace("42%", "0%")
+
+
+class UsageExec:
+    def __init__(self, result):
+        self.result, self.calls = result, []
+
+    def run(self, inner_cmd, timeout_s):
+        self.calls.append(list(inner_cmd))
+        if isinstance(self.result, BaseException):
+            raise self.result
+        return self.result
+
+
+def test_usage_exhausted_parses_tab_separated_lines():
+    assert agy.usage_exhausted(USAGE_OK) is None and agy.usage_exhausted("") is None
+    assert agy.usage_exhausted(USAGE_OUT).startswith("Gemini Models\tFive Hour Limit Remaining\t0%")
+    assert agy.usage_exhausted("Gemini Models\tWeekly Limit Remaining\t0.0%\tx") is not None
+    assert agy.usage_exhausted("Gemini Models\tWeekly Limit Remaining\t10%\tx") is None
+
+
+def test_quota_check_turns_a_crash_into_rate_limited(capsys):
+    ex = UsageExec(ok(USAGE_OUT, elapsed=1))
+    assert AGY.recheck(ex, fail(1, err="boom"), "crashed") == "rate_limited"
+    assert ex.calls == [["agy", "usage"]]
+    assert "quota exhausted" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("usage", [ok(USAGE_OK), fail(1, out=USAGE_OUT), subprocess.TimeoutExpired(["x"], 1)])
+def test_quota_check_keeps_crashed_when_quota_is_left_or_check_fails(usage):
+    assert AGY.recheck(UsageExec(usage), fail(1, err="boom"), "crashed") == "crashed"
+
+
+@pytest.mark.parametrize("kind", ["ok", "auth_error", "container_gone", "rate_limited"])
+def test_quota_check_only_runs_after_a_crash(kind):
+    ex = UsageExec(ok(USAGE_OUT))
+    assert AGY.recheck(ex, fail(1), kind) == kind and ex.calls == []
+
+
+def test_quota_check_skipped_for_timeouts_and_devin():
+    ex = UsageExec(ok(USAGE_OUT))
+    assert AGY.recheck(ex, ExecResult(-1, "", "", 1.0, timed_out=True), "crashed") == "crashed"
+    assert DEVIN.recheck(ex, fail(1), "crashed") == "crashed" and ex.calls == []
+
+
+def test_run_model_pauses_on_an_exhausted_quota_with_unknown_error_text(ws, png_writer):
+    sleeps = []
+    ex = FakeAgy([(fail(1, out=turn(0, status="ERROR")), None),
+                  (ok(USAGE_OUT, elapsed=1), None),
+                  (ok(turn(2)), lambda: [png_writer(ws / "output" / s / "final.png") for s in SLUGS])])
+    r = run_model(SPEC, ws, ex, SLUGS, sleep=sleeps.append)
+    assert ex.calls[1] == ["agy", "usage"]
+    assert [a.kind for a in r.attempts] == ["rate_limited", "ok"] and r.nudges == 0
+    assert r.attempts[1].action == "resume_after_pause" and sleeps == [1800]
+    assert r.exit_status == "complete" and r.active_s == 110  # the usage check is not active time

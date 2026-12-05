@@ -43,6 +43,7 @@ class RunResult:
     nudges: int
     outputs: dict[str, TargetOutput]
     attempts: list[Attempt] = field(default_factory=list)
+    record_errors: list[str] = field(default_factory=list)  # post-turn hook failures (agy stream record)
 
 
 def run_model(model: ModelSpec, workspace: Path, executor: Executor, slugs: list[str],
@@ -61,14 +62,21 @@ def run_model(model: ModelSpec, workspace: Path, executor: Executor, slugs: list
     pauses: list[dict] = []
     attempts: list[Attempt] = []
 
+    record_errors: list[str] = []
+
     def finish(status: ExitStatus) -> RunResult:
-        return RunResult(status, active, pauses, nudges, check_outputs(workspace, slugs), attempts)
+        return RunResult(status, active, pauses, nudges, check_outputs(workspace, slugs), attempts, record_errors)
 
     while True:
         r = executor.run(cmd, timeout_s=safety_cap_s - active)
         active += r.elapsed_s
-        h.after_turn(workspace, cmd, r)
-        kind = h.classify(r)
+        try:
+            h.after_turn(workspace, cmd, r)
+        except OSError as e:  # never lose the run over its record; the turn's output is still in attempts
+            record_errors.append(f"turn {len(attempts) + 1}: {type(e).__name__}: {e}")
+            print(f"[astrobench] warning: could not record turn {len(attempts) + 1}: {e}", file=sys.stderr,
+                  flush=True)
+        kind = h.recheck(executor, r, h.classify(r))
         attempts.append(Attempt(action, cmd, r.exit_code, kind, r.elapsed_s, r.timed_out, r.stdout, r.stderr))
 
         if kind in ("auth_error", "container_gone"):

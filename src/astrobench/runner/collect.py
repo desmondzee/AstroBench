@@ -26,6 +26,16 @@ _WINDSURF_KEY = re.compile(r"(windsurf_api_key[\\\"']*\s*[:=]\s*[\\\"']*)[^\s\\\
 _KEYED_TOKEN = re.compile(r"((?:api[_-]?key|key|token)[\\\"']*\s*[:=]\s*[\\\"']*)[A-Za-z0-9_\-]{24,}",
                           re.IGNORECASE)
 _PREFIXED_TOKEN = re.compile(r"\b(?:sk|ws)-[A-Za-z0-9_\-]{24,}")
+# Google OAuth credentials (the agy login): ya29. access tokens, 1// refresh tokens, GOCSPX- client secrets,
+# JWTs (id tokens; header.payload.signature, base64url, starting `eyJ`), and keyed *_token values.
+_GOOGLE_TOKEN = re.compile(
+    r"\bya29\.[A-Za-z0-9_.\-]{8,}"
+    r"|(?<![\w/])1//[A-Za-z0-9_\-]{20,}"
+    r"|\bGOCSPX-[A-Za-z0-9_\-]+"
+    r"|\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*"
+)
+_KEYED_OAUTH = re.compile(r"((?:access|refresh|id)_token[\\\"']*\s*[:=]\s*[\\\"']*)[^\s\"'\\,}]{16,}",
+                          re.IGNORECASE)
 
 INTERMEDIATE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 MAX_INTERMEDIATE_BYTES = 25 * 1024 * 1024
@@ -43,7 +53,9 @@ def scrub_emails(text: str) -> str:
 
 
 def scrub_secrets(text: str) -> str:
-    """Redact the Devin API key and long sk-/ws-style tokens that follow api_key/key/token."""
+    """Redact the Devin API key, Google OAuth tokens (agy) and long sk-/ws-style tokens after api_key/key/token."""
+    text = _GOOGLE_TOKEN.sub(REDACTED_SECRET, text)  # before _KEYED_TOKEN, which would stop at a JWT's first dot
+    text = _KEYED_OAUTH.sub(lambda m: m.group(1) + REDACTED_SECRET, text)
     text = _WINDSURF_KEY.sub(lambda m: m.group(1) + REDACTED_SECRET, text)
     text = _KEYED_TOKEN.sub(lambda m: m.group(1) + REDACTED_SECRET, text)
     return _PREFIXED_TOKEN.sub(REDACTED_SECRET, text)
@@ -165,14 +177,14 @@ def collect(workspace: Path, dest_root: Path, model: ModelSpec, result: RunResul
     target_outputs = check_outputs(workspace, list(result.outputs))
     skipped = {slug: _copy_deliverables(workspace, dest, slug) for slug in target_outputs}
 
+    h = harness_for(model)
     log = dest / "log"
     log.mkdir()
-    transcript = workspace / TRANSCRIPT_REL
+    transcript = h.transcript_path(workspace)  # Devin: workspace export; agy: runner-owned conversion
     if transcript.is_file() and not transcript.is_symlink():
         (log / "transcript.json").write_text(scrub_text(transcript.read_text(errors="replace")))
     (log / "stdout.txt").write_text(scrub_log(_stdout_log(result) if log_text is None else log_text))
 
-    h = harness_for(model)
     is_devin = h.name == "devin"
     cli_version = meta.get("cli_version", meta.get("devin_version"))
     run = {"model_slug": model.slug}

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from astrobench.runner.collect import TRANSCRIPT_REL, collect, parse_dataset
+from astrobench.runner.collect import collect, parse_dataset
 from astrobench.runner.docker import exec_cmd, start_container_cmd, stop_container_cmd
 from astrobench.runner.docker_executor import DockerExecutor, cli_version
 from astrobench.runner.harness import HARNESSES, harness_for
@@ -71,6 +71,17 @@ def find_repo_root(start: Path | None = None) -> Path:
         if (d / "agent_eval" / "models.toml").is_file():
             return d
     return Path(__file__).resolve().parents[3]
+
+
+def _finalize(h, ws: Path, model, version: str | None) -> str | None:
+    """Run the harness's transcript step; a failure is reported (and returned) instead of ending the run."""
+    try:
+        h.finalize(ws, model, version)
+    except (OSError, ValueError) as e:
+        msg = f"transcript conversion failed: {type(e).__name__}: {e}"
+        print(f"[astrobench] warning: {msg}", file=sys.stderr, flush=True)
+        return msg
+    return None
 
 
 def _err(msg: str) -> int:
@@ -191,6 +202,9 @@ def run_command(args: argparse.Namespace) -> int:
                                             creds_mount=h.creds_mount))
                 _docker(exec_cmd(container, ["mkdir", "-p", str(Path(EXPORT_PATH).parent)]))
                 version = _cli_version(container, h.version_cmd)
+                if h.known_version and version != h.known_version:
+                    print(f"[astrobench] warning: {h.name} version {version!r} differs from the checked "
+                          f"{h.known_version!r}; its output format may have changed", file=sys.stderr, flush=True)
                 executor = DockerExecutor(container, process_name=h.process_name)
                 result = run_model(model, ws, executor, slugs, safety_cap_s=cap_s)
             finally:
@@ -203,8 +217,8 @@ def run_command(args: argparse.Namespace) -> int:
               flush=True)
     ended = _now()
 
-    h.finalize(ws, model, version)  # agy: convert the turn stream into the transcript
-    usage, usage_error = load_usage(ws / TRANSCRIPT_REL)
+    transcript_error = _finalize(h, ws, model, version)  # agy: convert the turn stream into the transcript
+    usage, usage_error = load_usage(h.transcript_path(ws))
     meta = {
         "cli_version": version,
         "image": image,
@@ -219,6 +233,10 @@ def run_command(args: argparse.Namespace) -> int:
     if usage_error:
         meta["usage_error"] = usage_error
         print(f"[astrobench] warning: {usage_error}; recording zero usage", file=sys.stderr, flush=True)
+    if result.record_errors:
+        meta["record_errors"] = list(result.record_errors)
+    if transcript_error:
+        meta["transcript_error"] = transcript_error
     out = collect(ws, agent_eval, model, result, usage, meta, overwrite=args.overwrite)
     targets_json = json.loads((out / "run.json").read_text())["targets"]
     summary = ", ".join(f"{s}={o['status']}" for s, o in targets_json.items())
@@ -229,7 +247,7 @@ def run_command(args: argparse.Namespace) -> int:
 
 _INSTRUCTION_TARGET = re.compile(r"^- `([a-z0-9][a-z0-9-]*)` — ", re.MULTILINE)
 # run.json keys that collect() recomputes; everything else is carried over when re-collecting.
-_RECOMPUTED = {"usage", "usage_error", "est_cost_usd", "targets", "workspace", "dataset"}
+_RECOMPUTED = {"usage", "usage_error", "est_cost_usd", "targets", "workspace", "dataset", "transcript_error"}
 
 
 def _read_json(path: Path) -> dict | None:
@@ -279,14 +297,17 @@ def collect_command(args: argparse.Namespace) -> int:
     result = RunResult(old.get("exit_status", "recollected"), float(old.get("active_s", 0.0)),
                        list(old.get("pauses", [])), int(old.get("nudges", 0)), check_outputs(ws, slugs),
                        attempts)
-    harness_for(model).finalize(ws, model, old.get("cli_version") or old.get("devin_version"))
-    usage, usage_error = load_usage(ws / TRANSCRIPT_REL)
+    h = harness_for(model)
+    transcript_error = _finalize(h, ws, model, old.get("cli_version") or old.get("devin_version"))
+    usage, usage_error = load_usage(h.transcript_path(ws))
     data_md = ws / "data.md"
     meta = {k: v for k, v in old.items() if k not in _RECOMPUTED}
     meta.update(workspace=ws.name, recollected_at=_now().isoformat(),
                 dataset=parse_dataset(data_md.read_text()) if data_md.is_file() else old.get("dataset"))
     if usage_error:
         meta["usage_error"] = usage_error
+    if transcript_error:
+        meta["transcript_error"] = transcript_error
     out = collect(ws, agent_eval, model, result, usage, meta, overwrite=args.overwrite, log_text=log_text)
     print(f"[astrobench] re-collected {ws} into {out} (exit_status {result.exit_status})", flush=True)
     return 0

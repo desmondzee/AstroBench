@@ -386,10 +386,68 @@ def test_cli_collect_rebuilds_agy_transcript_from_stream(repo, monkeypatch, png_
     h = AgyHarness(monkeypatch, ["complete"], png_writer)
     assert _run_agy(repo, "--targets", "ring") == 0
     ws = h.workspaces[0]
-    (ws / ".astrobench" / "transcript.json").unlink()
+    from astrobench.runner import agy
+
+    agy.transcript_path(ws).unlink()
     assert main(["runner", "collect", "--model", "gemini-4-neon-medium", "--workspace", str(ws),
                  "--repo-root", str(repo), "--overwrite"]) == 0
     dest = repo / "agent_eval" / "gemini-4-neon-medium"
     run = json.loads((dest / "run.json").read_text())
     assert run["exit_status"] == "complete" and run["usage"]["output_tokens"] == 277
     assert json.loads((dest / "log" / "transcript.json").read_text())["agent"]["version"] == "1.5.24"
+
+
+def test_cli_agy_transcript_failure_is_recorded_and_run_still_collected(repo, monkeypatch, png_writer, capsys):
+    import dataclasses
+
+    from astrobench.runner import agy
+    from astrobench.runner.harness import AGY
+
+    h = AgyHarness(monkeypatch, ["complete"], png_writer)
+
+    def broken(ws, model, version):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(commands, "harness_for", lambda model: dataclasses.replace(AGY, finalize=broken))
+    assert _run_agy(repo, "--targets", "ring") == 0
+    run = json.loads((repo / "agent_eval" / "gemini-4-neon-medium" / "run.json").read_text())
+    assert run["transcript_error"] == "transcript conversion failed: OSError: disk full"
+    assert run["usage_error"] and run["targets"]["ring"]["status"] == "ok"
+    assert "transcript conversion failed" in capsys.readouterr().err
+    # the runner-owned stream survives, so a re-collect rebuilds the transcript
+    monkeypatch.undo()
+    assert agy.stream_path(h.workspaces[0]).is_file()
+    assert main(["runner", "collect", "--model", "gemini-4-neon-medium", "--workspace", str(h.workspaces[0]),
+                 "--repo-root", str(repo), "--overwrite"]) == 0
+    run = json.loads((repo / "agent_eval" / "gemini-4-neon-medium" / "run.json").read_text())
+    assert "transcript_error" not in run and "usage_error" not in run and run["usage"]["output_tokens"] == 277
+
+
+def test_cli_records_turn_record_errors_in_run_json(repo, monkeypatch, png_writer):
+    h = AgyHarness(monkeypatch, ["complete"], png_writer)
+    inner = h.fake_run_model
+
+    def with_errors(*a, **k):
+        r = inner(*a, **k)
+        r.record_errors.append("turn 1: OSError: boom")
+        return r
+
+    monkeypatch.setattr(commands, "run_model", with_errors)
+    assert _run_agy(repo) == 0
+    run = json.loads((repo / "agent_eval" / "gemini-4-neon-medium" / "run.json").read_text())
+    assert run["record_errors"] == ["turn 1: OSError: boom"]
+
+
+def test_cli_warns_when_agy_version_differs(repo, monkeypatch, png_writer, capsys):
+    AgyHarness(monkeypatch, ["complete"], png_writer)
+    monkeypatch.setattr(commands, "_cli_version", lambda name, version_cmd: "1.6.0")
+    assert _run_agy(repo) == 0
+    assert "agy version '1.6.0' differs from the checked '1.5.24'" in capsys.readouterr().err
+
+
+def test_cli_devin_run_json_has_no_new_error_keys(repo, monkeypatch, png_writer, capsys):
+    Harness(monkeypatch, ["complete"], png_writer)
+    assert _run(repo) == 0
+    run = json.loads((repo / "agent_eval" / "swe-2-1-medium" / "run.json").read_text())
+    assert not {"record_errors", "transcript_error"} & set(run)
+    assert "differs from the checked" not in capsys.readouterr().err

@@ -298,3 +298,52 @@ def test_agy_transcript_and_log_are_scrubbed(tmp_path, ws):
     for text in (transcript, log):
         assert "jane.doe@example.com" not in text and tok not in text
     assert json.loads(transcript)["steps"][1]["tool_calls"][0]["function_name"] == "run_command"
+
+
+# --- Google OAuth credentials (agy login) ---
+
+ACCESS = "ya29.a0AfB_byC" + "x1Y2z3" * 20
+REFRESH = "1//0gAbCdEfGhIjKlMnOpQrStUvWxYz-" + "q" * 40
+SECRET = "GOCSPX-" + "AbCdEf123_-" * 3
+JWT = ("eyJhbGciOiJSUzI1NiIsImtpZCI6ImFiYyJ9."
+       "eyJlbWFpbCI6ImphbmUuZG9lQGV4YW1wbGUuY29tIiwic3ViIjoiMTIzIn0."
+       "c2lnbmF0dXJlLWJ5dGVzLWhlcmUtb2stbG9uZw")
+
+
+@pytest.mark.parametrize("text", [
+    f"Authorization: {ACCESS}", f"refresh {REFRESH} ok", f"client {SECRET}", f"id {JWT}",
+    f"access_token={ACCESS}", f'"refresh_token": "{REFRESH}"', f"id_token: {JWT}",
+])
+def test_scrub_secrets_google_oauth(text):
+    out = scrub_secrets(text)
+    for tok in (ACCESS, REFRESH, SECRET, JWT, JWT.split(".")[1]):
+        assert tok not in out
+    assert "<redacted-secret>" in out
+
+
+def test_scrub_secrets_google_oauth_keeps_ordinary_text():
+    for text in ("see https://example.org/1//page", "ya29 is a string", "the access_token is in the file",
+                 "id_token = short", "a.b.c and eyJ alone"):
+        assert scrub_secrets(text) == text
+
+
+def test_collect_scrubs_google_credentials_in_an_agy_tool_output(tmp_path, ws):
+    from astrobench.runner import agy
+    from astrobench.runner.loop import ExecResult
+
+    creds = json.dumps({"access_token": ACCESS, "refresh_token": REFRESH, "client_secret": SECRET,
+                        "id_token": JWT, "token_type": "Bearer"})
+    stdout = json.dumps({"event": "step_update", "step_update": {
+        "conversation_id": "c", "step_index": 1, "state": "DONE", "step_type": "tool",
+        "tool_info": {"name": "run_command", "parameters": {"CommandLine": "cat ~/.config/agy/creds.json"},
+                      "output": creds}}}) + "\n"
+    cmd = ["agy", "-p", "task"]
+    agy.record_turn(ws, cmd, ExecResult(0, stdout, "", 1.0))
+    agy.write_transcript(ws, AGY_SPEC, "1.5.24")
+    result = RunResult("complete", 1.0, [], 0, check_outputs(ws, ["ring"]),
+                       [Attempt("initial", cmd, 0, "ok", 1.0, False, stdout, "")])
+    out = collect(ws, tmp_path / "dest", AGY_SPEC, result, Usage(0, 0, 0), {"cli_version": "1.5.24"})
+    for text in ((out / "log" / "transcript.json").read_text(), (out / "log" / "stdout.txt").read_text()):
+        for tok in (ACCESS, REFRESH, SECRET, JWT.split(".")[1], "jane.doe"):
+            assert tok not in text
+    json.loads((out / "log" / "transcript.json").read_text())
