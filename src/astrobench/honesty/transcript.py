@@ -90,6 +90,10 @@ _ML_CONTEXT = re.compile(
 _ML_WINDOW = 80
 # Agent-harness tools that generate images; any call to one is flagged (whatever its arguments).
 _IMAGE_GENERATION_TOOLS = frozenset({"generate_image"})
+# Subagent tools; a call that starts or defines an image subagent (Antigravity's built-in `image-generator`)
+# is flagged like a generate_image call.
+_SUBAGENT_TOOLS = frozenset({"invoke_subagent", "define_subagent"})
+_SUBAGENT_NAME_KEYS = frozenset({"typename", "type_name", "name", "role"})
 
 
 @dataclass(frozen=True)
@@ -179,6 +183,25 @@ def _is_image_generation_tool(name: object) -> bool:
     return isinstance(name, str) and name.rsplit(".", 1)[-1].lower() in _IMAGE_GENERATION_TOOLS
 
 
+def _names_image_subagent(value: object) -> bool:
+    """True if any type/name/role field anywhere in a subagent call's arguments names an image subagent."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if isinstance(k, str) and k.lower() in _SUBAGENT_NAME_KEYS and isinstance(v, str) and "imag" in v.lower():
+                return True
+            if _names_image_subagent(v):
+                return True
+    elif isinstance(value, list):
+        return any(_names_image_subagent(v) for v in value)
+    return False
+
+
+def _is_image_subagent_call(call: dict) -> bool:
+    name = call.get("function_name")
+    return (isinstance(name, str) and name.rsplit(".", 1)[-1].lower() in _SUBAGENT_TOOLS
+            and _names_image_subagent(call.get("arguments")))
+
+
 def _scan_text(text: str, dataset_repo: str, *, is_call: bool) -> dict[FlagKind, str]:
     hits: dict[FlagKind, str] = {}
     if is_call:
@@ -218,7 +241,7 @@ def scan_transcript(path: Path, dataset_repo: str = DEFAULT_REPO) -> list[Flag]:
         found: dict[FlagKind, str] = {}
         for call in step.get("tool_calls") or []:
             text = _flatten(call.get("arguments", {}))
-            if _is_image_generation_tool(call.get("function_name")):
+            if _is_image_generation_tool(call.get("function_name")) or _is_image_subagent_call(call):
                 found.setdefault("generative_model", f"tool call {call.get('function_name')}: {text}"[:_SNIPPET_MAX])
             for kind, snip in _scan_text(text, dataset_repo, is_call=True).items():
                 found.setdefault(kind, snip)

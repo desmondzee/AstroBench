@@ -44,8 +44,12 @@ uv run astrobench runner run --model gemini-4-neon-medium 2>&1 | tee runs/gemini
   which is collected, scrubbed and scanned like Devin's. `runner collect` rebuilds it from the stream, so keep
   the `.agy` directory next to its workspace if you move runs. A failed record or conversion does not stop the
   run; it is noted in run.json (`record_errors`, `transcript_error`).
+- Image generation is blocked twice over: `--settings` hides `generate_image` from the agent and its `self`
+  subagents, and a global PreToolUse hook baked into the image (`agy/image-guard.sh`, `agy/hooks.json`) denies
+  agy's built-in `image-generator` subagent. The honesty scan flags any `generate_image` call or image-subagent
+  call that still appears in the transcript.
 - Antigravity has five-hour and weekly Gemini quotas: a quota error pauses the run like a Devin rate limit.
   After a failed turn with an unrecognised error, the runner also checks `agy usage` and pauses if any quota
   shows 0% remaining.
-- The runner warns if `agy --version` differs from 1.5.24, the version the harness was checked against.
+- The runner warns if `agy --version` differs from 1.5.25, the version the harness was checked against.
 - agy is not billed per token, so `est_cost_usd` is null (token counts are still recorded).

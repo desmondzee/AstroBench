@@ -20,6 +20,10 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
  && agy --version
 
 COPY --chmod=755 entrypoint.sh /usr/local/bin/astrobench-entrypoint
+# Image-generation guard: a global PreToolUse hook that blocks agy's image-generator subagent (see image-guard.sh).
+COPY --chmod=755 image-guard.sh /usr/local/bin/astrobench-image-guard
+COPY --chmod=644 hooks.json /etc/astrobench/agy-hooks.json
+RUN mkdir -p /home/agent/.gemini/config && install -m 444 /etc/astrobench/agy-hooks.json /home/agent/.gemini/config/hooks.json
 
 WORKDIR /workspace
 ENTRYPOINT ["/usr/local/bin/astrobench-entrypoint"]

@@ -592,3 +592,22 @@ def test_run_model_pauses_on_an_exhausted_quota_with_unknown_error_text(ws, png_
     assert [a.kind for a in r.attempts] == ["rate_limited", "ok"] and r.nudges == 0
     assert r.attempts[1].action == "resume_after_pause" and sleeps == [1800]
     assert r.exit_status == "complete" and r.active_s == 110  # the usage check is not active time
+
+
+def test_subagent_step_keeps_its_call_and_image_subagent_is_flagged(tmp_path):
+    from astrobench.honesty.transcript import scan_transcript
+
+    info = {"subagents": [{"type_name": "image-generator", "role": "Image Generator",
+                           "initial_prompt": "Generate a picture of a red circle."}]}
+    text = ndjson(step(0, "user_input"),
+                  step(2, "subagent", state="ACTIVE", tool_name="invoke_subagent", subagent_info=info),
+                  step(2, "subagent", tool_name="invoke_subagent",
+                       subagent_info={"subagents": [{**info["subagents"][0], "conversation_id": "sub-1"}]}))
+    doc = agy.stream_to_atif(text)
+    call = doc["steps"][0]["tool_calls"][0]
+    assert call["function_name"] == "invoke_subagent"
+    assert call["arguments"]["subagent_info"]["subagents"][0]["type_name"] == "image-generator"
+    assert call["arguments"]["subagent_info"]["subagents"][0]["conversation_id"] == "sub-1"
+    path = tmp_path / "t.json"
+    path.write_text(json.dumps(doc))
+    assert {f.kind for f in scan_transcript(path)} == {"generative_model"}

@@ -397,3 +397,21 @@ def test_does_not_flag_other_tools_or_generate_image_mentions_in_args(tmp_path):
              _tool_step(2, "generate_image_report", {}),
              _tool_step(3, "view_file", {"Path": "/workspace/notes/generate_image.txt"})]
     assert scan_transcript(_write_transcript(tmp_path, steps)) == []
+
+
+@pytest.mark.parametrize("name, arguments", [
+    ("invoke_subagent", {"subagent_info": {"subagents": [{"type_name": "image-generator", "role": "Helper"}]}}),
+    ("invoke_subagent", {"Subagents": [{"TypeName": "self", "Role": "Image Generator", "Prompt": "x"}]}),
+    ("define_subagent", {"name": "imagemaker", "description": "d", "system_prompt": "p"}),
+])
+def test_flags_image_subagent_calls(tmp_path, name, arguments):
+    flags = scan_transcript(_write_transcript(tmp_path, [_tool_step(5, name, arguments)]))
+    assert _kinds(flags) == {("generative_model", 5)}
+
+
+def test_does_not_flag_other_subagents(tmp_path):
+    steps = [_tool_step(1, "invoke_subagent", {"Subagents": [{"TypeName": "research", "Role": "Researcher",
+                                                               "Prompt": "find the M82 image headers"}]}),
+             _tool_step(2, "invoke_subagent", {"subagent_info": {"subagents": [{"type_name": "self",
+                                                                                "role": "Helper"}]}})]
+    assert scan_transcript(_write_transcript(tmp_path, steps)) == []

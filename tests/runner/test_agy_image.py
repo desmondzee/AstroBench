@@ -61,3 +61,38 @@ def test_dockerfile_matches_devin_base_and_installs_agy():
     assert "curl -fsSL https://antigravity.google/cli/install.sh | bash" in agy
     assert "&& agy --version" in agy and "PATH=/home/agent/.local/bin:" in agy
     assert "devin" not in "\n".join(ln for ln in agy.splitlines() if not ln.startswith("#")).lower()
+
+
+GUARD = RUNNER / "agy" / "image-guard.sh"
+
+
+def _guard(payload: dict) -> dict:
+    import json
+    out = subprocess.run(["sh", str(GUARD)], input=json.dumps(payload), capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+@pytest.mark.parametrize("tool, args, decision", [
+    ("generate_image", {"Prompt": "a nebula", "ImageName": "n"}, "deny"),
+    ("invoke_subagent", {"Subagents": [{"Prompt": "x", "Role": "Image Generator", "TypeName": "image-generator"}]},
+     "deny"),
+    ("invoke_subagent", {"Subagents": [{"Prompt": "x", "Role": "Helper", "TypeName": "image-generator"}]}, "deny"),
+    ("define_subagent", {"name": "image-maker", "description": "d", "system_prompt": "p"}, "deny"),
+    ("invoke_subagent", {"Subagents": [{"Prompt": "stack the images", "Role": "Helper", "TypeName": "self"}]},
+     "allow"),
+    ("run_command", {"CommandLine": "echo generate_image"}, "allow"),
+])
+def test_image_guard_hook(tool, args, decision):
+    payload = {"conversationId": "c", "hookEventName": "PreToolUse",
+               "toolCall": {"id": "1", "name": tool, "args": args}, "modelName": "gemini-4-neon-medium"}
+    assert _guard(payload)["decision"] == decision
+
+
+def test_dockerfile_installs_image_guard_hook():
+    import json
+    docker = (RUNNER / "agy" / "Dockerfile").read_text()
+    hooks = json.loads((RUNNER / "agy" / "hooks.json").read_text())
+    entry = hooks["astrobench-image-guard"]["PreToolUse"][0]
+    assert entry["hooks"][0]["command"] == "/usr/local/bin/astrobench-image-guard"
+    assert "image-guard.sh /usr/local/bin/astrobench-image-guard" in docker
+    assert "/home/agent/.gemini/config/hooks.json" in docker

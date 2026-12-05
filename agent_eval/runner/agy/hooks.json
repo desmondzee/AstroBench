@@ -1,0 +1,10 @@
+{
+  "astrobench-image-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "^(generate_image|invoke_subagent|define_subagent)$",
+        "hooks": [{"type": "command", "command": "/usr/local/bin/astrobench-image-guard", "timeout": 10}]
+      }
+    ]
+  }
+}

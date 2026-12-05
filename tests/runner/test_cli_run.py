@@ -442,7 +442,7 @@ def test_cli_warns_when_agy_version_differs(repo, monkeypatch, png_writer, capsy
     AgyHarness(monkeypatch, ["complete"], png_writer)
     monkeypatch.setattr(commands, "_cli_version", lambda name, version_cmd: "1.6.0")
     assert _run_agy(repo) == 0
-    assert "agy version '1.6.0' differs from the checked '1.5.24'" in capsys.readouterr().err
+    assert "agy version '1.6.0' differs from the checked '1.5.25'" in capsys.readouterr().err
 
 
 def test_cli_devin_run_json_has_no_new_error_keys(repo, monkeypatch, png_writer, capsys):

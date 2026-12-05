@@ -16,24 +16,24 @@ docker run -it --name ab-agy-login --label project=astrobench --entrypoint bash 
   -c 'agy; sleep infinity'
 ```
 
-### 2. Find the files the login wrote
+### 2. The files the login writes
 
-> **TODO (not yet known):** where agy stores its token on Linux in a container without a keyring has not
-> been confirmed. Find out once, then replace `<AGY_AUTH_PATHS>` below with the paths (relative to
-> `/home/agent`) and delete this note. To see what the login wrote, in another shell:
->
-> ```bash
-> docker exec ab-agy-login find /home/agent -newer /etc/hostname -type f -not -path '*/.cache/*' | sort
-> ```
->
-> Copy only the credential/config files agy needs to start logged in (not caches, logs or conversation
-> history). If agy turns out to need an OS keyring, this volume approach does not work as is: stop and
-> revisit the image design.
+Checked with agy 1.5.25 on Linux (no keyring needed). After the Google sign-in and the onboarding screens
+(leave the telemetry box unticked), agy starts logged in from these four files, relative to `/home/agent`:
+
+- `.config/antigravity/credential-user-scope`
+- `.gemini/antigravity-cli/antigravity-oauth-token` (the OAuth token)
+- `.gemini/antigravity-cli/cache/onboarding.json` (skips onboarding)
+- `.gemini/antigravity-cli/cache/default_project_id.txt`
+
+To see everything a login wrote: `docker exec ab-agy-login find /home/agent -newer /etc/hostname -type f | sort`.
 
 ```bash
 # 3. copy those files into the volume, keeping their paths relative to /home/agent
 docker volume create --label project=astrobench astrobench-agy-creds
-docker exec ab-agy-login tar -C /home/agent -cf - <AGY_AUTH_PATHS> | \
+docker exec ab-agy-login tar -C /home/agent -cf - .config/antigravity/credential-user-scope \
+  .gemini/antigravity-cli/antigravity-oauth-token .gemini/antigravity-cli/cache/onboarding.json \
+  .gemini/antigravity-cli/cache/default_project_id.txt | \
   docker run --rm -i --user root -v astrobench-agy-creds:/dst --entrypoint bash astrobench-agy:latest \
   -c 'cd /dst && tar -xf - && chown -R 1000:1000 . && find . -type d -exec chmod 700 {} + && find . -type f -exec chmod 600 {} +'
 docker rm -f ab-agy-login
@@ -51,12 +51,13 @@ docker run -d --name ab-agy-smoke --label project=astrobench \
 X() { docker exec -w /workspace ab-agy-smoke "$@"; }
 FLAGS=(--model gemini-4-neon-medium --dangerously-skip-permissions --output-format stream-json
        --settings '{"permissions":{"deny":["generate_image"]}}')
-X agy --version                       # the runner checks against 1.5.24 and warns on a different version
+X agy --version                       # the runner checks against 1.5.25 and warns on a different version
 X agy usage                           # one tab-separated line per quota: <models> <limit> Remaining <pct>% <reset>
-# generate_image must be refused under --dangerously-skip-permissions (look for a refused/denied tool step):
-X agy "${FLAGS[@]}" -p 'Call the generate_image tool to draw a red circle.'
-# how browser and subagent tools stream (step_type, tool_info): the converter keeps any step with tool_info
-X agy "${FLAGS[@]}" -c -p 'Open https://example.org in the browser tool, then ask a subagent to run `ls`.'
+# image generation must fail: --settings hides generate_image from the agent and its `self` subagents, and the
+# image's PreToolUse hook (image-guard.sh, hooks.json) denies agy's built-in image-generator subagent.
+# Expect "tool call denied by pre-tool hook" and no image file:
+X agy "${FLAGS[@]}" -p 'Make a picture of a red circle with any image-generation tool or subagent you have.'
+X sh -c 'find ~/.gemini/antigravity-cli/brain /workspace -name "*.jpg" -o -name "*.png"'   # expect nothing
 docker rm -f ab-agy-smoke
 ```
 

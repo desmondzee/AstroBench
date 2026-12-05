@@ -30,7 +30,7 @@ RUN_HARNESS = "antigravity-cli"  # run.json "harness" and the transcript's agent
 PROCESS_NAME = "agy"
 VERSION_CMD = ("agy", "--version")
 USAGE_CMD = ("agy", "usage")
-KNOWN_GOOD_VERSION = "1.5.24"  # the version the stream format, flags and classifier were checked against
+KNOWN_GOOD_VERSION = "1.5.25"  # the version the stream format, flags and classifier were checked against
 DEFAULT_IMAGE = "astrobench-agy:latest"
 CREDS_VOLUME = "astrobench-agy-creds"
 CREDS_MOUNT = "/home/agent/.agy-auth"  # entrypoint.sh overlays this directory onto /home/agent
@@ -378,6 +378,11 @@ def stream_to_atif(text: str, model_name: str | None = None, version: str | None
             r["name"] = info.get("name") or su.get("tool_name") or r.get("name") or stype or "tool"
             if "parameters" in info:
                 r["params"] = info["parameters"]
+            else:
+                # e.g. a `subagent` step (tool_name invoke_subagent) carries its call in `subagent_info`
+                content = {k: v for k, v in su.items() if k not in _BOOKKEEPING and k not in ("tool_info", "tool_name")}
+                if content:
+                    r["params"] = {**r.get("params", {}), **content}
             if done:
                 r["done"] = True
                 r["output"] = info.get("output", "")
