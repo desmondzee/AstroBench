@@ -39,8 +39,13 @@ uv run astrobench runner run --model gemini-4-neon-medium 2>&1 | tee runs/gemini
 
 - `--image` defaults per harness (`astrobench-agy:latest` here).
 - agy writes no transcript file. After every turn the runner appends agy's stream-json output (and the prompt
-  it sent) to `<workspace>/.astrobench/agy-stream.jsonl`, and at the end converts it into
-  `.astrobench/transcript.json`, which is collected, scrubbed and scanned like Devin's. `runner collect`
-  rebuilds it from the stream.
+  it sent) to `runs/<workspace-name>.agy/agy-stream.jsonl`, next to the workspace and outside the container's
+  mount, so the agent cannot edit it. At the end it converts it into `runs/<workspace-name>.agy/transcript.json`,
+  which is collected, scrubbed and scanned like Devin's. `runner collect` rebuilds it from the stream, so keep
+  the `.agy` directory next to its workspace if you move runs. A failed record or conversion does not stop the
+  run; it is noted in run.json (`record_errors`, `transcript_error`).
 - Antigravity has five-hour and weekly Gemini quotas: a quota error pauses the run like a Devin rate limit.
+  After a failed turn with an unrecognised error, the runner also checks `agy usage` and pauses if any quota
+  shows 0% remaining.
+- The runner warns if `agy --version` differs from 1.5.24, the version the harness was checked against.
 - agy is not billed per token, so `est_cost_usd` is null (token counts are still recorded).

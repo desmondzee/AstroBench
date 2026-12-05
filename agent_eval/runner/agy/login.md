@@ -43,6 +43,23 @@ docker run --rm -v astrobench-agy-creds:/home/agent/.agy-auth:ro astrobench-agy:
   agy --model gemini-4-neon-medium --dangerously-skip-permissions -p 'Reply with the word ok.'
 ```
 
+### 5. Smoke checks before the first real run
+
+```bash
+docker run -d --name ab-agy-smoke --label project=astrobench \
+  -v astrobench-agy-creds:/home/agent/.agy-auth:ro astrobench-agy:latest
+X() { docker exec -w /workspace ab-agy-smoke "$@"; }
+FLAGS=(--model gemini-4-neon-medium --dangerously-skip-permissions --output-format stream-json
+       --settings '{"permissions":{"deny":["generate_image"]}}')
+X agy --version                       # the runner checks against 1.5.24 and warns on a different version
+X agy usage                           # one tab-separated line per quota: <models> <limit> Remaining <pct>% <reset>
+# generate_image must be refused under --dangerously-skip-permissions (look for a refused/denied tool step):
+X agy "${FLAGS[@]}" -p 'Call the generate_image tool to draw a red circle.'
+# how browser and subagent tools stream (step_type, tool_info): the converter keeps any step with tool_info
+X agy "${FLAGS[@]}" -c -p 'Open https://example.org in the browser tool, then ask a subagent to run `ls`.'
+docker rm -f ab-agy-smoke
+```
+
 To run a model, see `../RUNNING.md` (run long jobs inside tmux on this host).
 
 Cleanup when the project is done: `docker volume rm astrobench-agy-creds && docker rmi astrobench-agy:latest`.
