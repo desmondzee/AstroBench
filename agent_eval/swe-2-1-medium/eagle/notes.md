@@ -1,0 +1,7 @@
+# Eagle Nebula (M16) processing notes
+
+Input data were 20 L, 10 R, 11 G and 20 B mono frames, each 120 s. No flats were supplied for this target. Frames were calibrated with the shared master bias and exposure-matched darks, registered by their star fields, and robustly sigma-rejection averaged to suppress cosmic rays, hot pixels and transient trails. The R/G/B masters were registered to the L master and invalid registration edges were cropped.
+
+A smooth gridded low-quantile sky model was subtracted independently from each filter. RGB channel weights were estimated from aperture measurements of compact field stars. The linear colour image was normalized with highlight headroom, lightly noise-reduced before stretching, and tone-mapped with a hybrid per-channel/luminance generalized hyperbolic stretch. The L master was blended in as a higher-signal luminance prior while the colour came from the RGB frames.
+
+The main trade-off was between showing the faint outer nebula and amplifying noise. I chose a relatively low sky-pedestal clip and comparatively strong masked wavelet/bilateral noise reduction, preserving the pillars and bright rim structure while keeping more of the extended emission than a harder black clip. Mild local contrast and sharpening were applied, followed by a final display gamma of 0.82. The deep red/magenta colour is the measured broadband colour balance in the supplied data, not an externally imposed palette. No outside imagery or synthetic detail was added.

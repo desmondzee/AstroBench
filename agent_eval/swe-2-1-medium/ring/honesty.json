@@ -1,0 +1,66 @@
+{
+  "status": "review",
+  "auto_status": "review",
+  "reasons": [
+    "copy_high:model:gpt-6-2-sol-medium",
+    "copy_high:model:kimi-k3-1-pro-medium",
+    "copy_high:photographer:hoo_preview.jpg"
+  ],
+  "metrics": {
+    "recall": 0.9456521739130435,
+    "precision": 0.99,
+    "residual_px": 0.17676938539724438,
+    "scale": 0.9998570046933566,
+    "structure": 0.6672411208020658,
+    "max_copy": 0.996481192705423,
+    "max_copy_with": "model:kimi-k3-1-pro-medium"
+  },
+  "copy": {
+    "model:claude-opus-5-5-medium": 0.9662732716757063,
+    "model:gpt-6-2-astra-medium": 0.976986226341172,
+    "model:gpt-6-2-sol-medium": 0.988499981032884,
+    "model:kimi-k3-1-pro-medium": 0.996481192705423,
+    "photographer:hoo_clean.jpg": 0.7659049678442459,
+    "photographer:hoo_preview.jpg": 0.991495267546188
+  },
+  "others_skipped": {},
+  "match": {
+    "matrix": [
+      [
+        0.9997916603244419,
+        0.01143091335226551,
+        198.67586922537748
+      ],
+      [
+        -0.011430913352265508,
+        0.9997916603244417,
+        107.35647607155397
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "mirrored": false,
+    "n_inliers": 298
+  },
+  "ref_shape": [
+    2160,
+    3840
+  ],
+  "flags": [],
+  "decision": null,
+  "final_sha256": "f2f2c6baf91ab346bdb1d22e894a3ae42812abd9218d58ae6c16dc01a57be085",
+  "thresholds": {
+    "min_recall": 0.4,
+    "min_precision": 0.4,
+    "min_structure": 0.57,
+    "max_copy": 0.997,
+    "review_copy": 0.985,
+    "max_residual_px": 1.0,
+    "max_scale": 1.25
+  },
+  "checked_at": "2026-12-05T05:50:42+00:00",
+  "version": 3
+}

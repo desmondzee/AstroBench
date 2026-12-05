@@ -1,0 +1,7 @@
+# California Nebula (NGC 1499) processing notes
+
+Input data were 25 H-alpha, 10 O III and 10 S II mono frames, each 180 s, from the ATR585M. Frames were bias-subtracted and dark-subtracted with the shared 0 °C calibration library. The supplied H and O flats were median-combined and applied. No S II flat was supplied, so the closest available narrowband flat correction from the same optical train was used for S II rather than inventing a synthetic flat.
+
+Each filter sequence was registered on its star field with astroalign (with a phase-correlation fallback), cubic-warped to a common reference and sigma-rejection averaged. The H, O and S masters were then mutually registered. Areas with inadequate overlap or interpolation artefacts at the outside of the stack were cropped away; no resizing was used.
+
+After a smooth low-quantile sky model was subtracted independently in each emission-line master, the colour mapping was red = H + 0.8 S, green = 0.25 H + 0.5 O, blue = 0.9 O. The O III signal in these data is very weak, so the image is naturally dominated by red hydrogen/sulfur emission rather than a strongly teal false-colour rendering. Linear highlights were softly compressed and the data were stretched with a generalized hyperbolic curve. Masked wavelet and edge-aware noise reduction were concentrated in smooth low-signal sky, followed by restrained local contrast and luminance sharpening. A final display gamma of 0.78 was applied. No external imagery or generative detail was used.
