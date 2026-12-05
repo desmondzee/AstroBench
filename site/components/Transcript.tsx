@@ -45,7 +45,7 @@ export default function Transcript({ src, note }: { src: string; note: string })
       {state.kind === "loading" && <p className="body-sm secondary">Loading…</p>}
       {state.kind === "error" && (
         <p className="body-sm secondary">
-          The transcript could not be loaded.{" "}
+          Could not load.{" "}
           <button type="button" className={styles.link} onClick={() => void load()}>
             Try again
           </button>

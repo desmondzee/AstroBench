@@ -56,7 +56,7 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
         // The fallback shows no image and no size: an aspect ratio alone could match a vote image to its model.
         <Suspense fallback={<LockedPending />}>
           <Unlockable
-            locked={<Locked backdrop={backdrop}>This page shows {info.label}&rsquo;s image of the target.</Locked>}
+            locked={<Locked backdrop={backdrop} />}
           >
             <a href={mediaUrl(run.display)} className={styles.final}>
               <img
@@ -88,15 +88,11 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
           <dd className="tabular">{formatDuration(info.activeS)}</dd>
         </div>
       </dl>
-      <p className={`${styles.factsNote} label`}>
-        Cost and time cover the whole session: one agent run produced all {targetCount} targets. Cost is an
-        API-equivalent estimate from token counts; runs used a subscription.
-      </p>
 
       {run.status !== "pass" && (reasons.length > 0 || run.decisionReason) && (
         <section className={styles.section} aria-labelledby="honesty-title">
           <h2 id="honesty-title" className="h3">
-            {run.status === "review" ? "Why it is held for review" : "Why it is not in voting"}
+            {run.status === "review" ? "Held for review" : "Not in voting"}
           </h2>
           <ul className={styles.reasons}>
             {reasons.map((code) => (
@@ -114,7 +110,7 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
       {run.notes.trim() && (
         <section className={styles.section} aria-labelledby="notes-title">
           <h2 id="notes-title" className="h3">
-            The agent&rsquo;s notes
+            Notes
           </h2>
           <div className={`${styles.markdown} body`}>
             <Notes markdown={run.notes} />
@@ -127,9 +123,8 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
           <h2 id="intermediates-title" className="h3">
             Intermediates
           </h2>
-          <p className="body-sm secondary">Images the agent saved and looked at along the way, in order.</p>
           <Suspense fallback={null}>
-            <Unlockable locked={<Locked compact>{run.intermediates.length} images, shown once you have voted.</Locked>}>
+            <Unlockable locked={<Locked compact>{run.intermediates.length} images.</Locked>}>
               <ol className={styles.strip}>
                 {run.intermediates.map((path, i) => (
                   <li key={path}>
@@ -151,11 +146,11 @@ export default async function RunPage({ params }: PageProps<"/runs/[model]/[targ
               locked={
                 <>
                   <h2 className="h3">Transcript</h2>
-                  <Locked compact>The agent&rsquo;s session transcript is shown once you have voted.</Locked>
+                  <Locked compact>Transcript.</Locked>
                 </>
               }
             >
-              <Transcript src={mediaUrl(transcript)} note={`The whole session, all ${targetCount} targets`} />
+              <Transcript src={mediaUrl(transcript)} note={`All ${targetCount} targets`} />
             </Unlockable>
           </Suspense>
         </section>

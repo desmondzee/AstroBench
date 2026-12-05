@@ -24,12 +24,12 @@ const POOL_ANSWERS: { label: string; pool: Pool }[] = [
 ];
 
 const MESSAGES = {
-  sessionLimit: "Too many sessions from your connection right now. Try again later.",
-  voteLimit: "You’ve reached the hourly vote limit. Try again later.",
-  network: "Couldn’t reach the server. Check your connection and try again.",
-  vote: "That vote didn’t go through. Try again.",
-  start: "Couldn’t start a session. Try again.",
-  reveal: "Couldn’t load your results.",
+  sessionLimit: "Too many sessions. Try again later.",
+  voteLimit: "Hourly vote limit reached.",
+  network: "Network error. Try again.",
+  vote: "Vote failed. Try again.",
+  start: "Could not start. Try again.",
+  reveal: "Could not load results.",
 };
 
 /** A matchup image for the viewer: the 2560 px vote file, and the full-size one for zooming in. */
@@ -174,7 +174,7 @@ export default function VoteClient({ open, targetNames }: { open: boolean; targe
     case "closed":
       return <Message title="Voting opens soon." />;
     case "starting":
-      if (phase.again) return <Message title="Finding eight new pairs…" />;
+      if (phase.again) return <Message title="Loading…" />;
       break;
     case "failed":
       return (
@@ -214,10 +214,6 @@ export default function VoteClient({ open, targetNames }: { open: boolean; targe
       <section className={`${styles.ask} container`}>
         <div className={styles.askText}>
           <h1 className="h1">Do you do astrophotography?</h1>
-          <p className="body secondary measure">
-            Eight pairs of the same night sky, processed by different AI agents. Pick the one you’d rather look
-            at. We reveal who made them at the end.
-          </p>
         </div>
         <div className={styles.answers}>
           {POOL_ANSWERS.map(({ label, pool: answer }) => (

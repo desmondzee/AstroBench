@@ -85,11 +85,11 @@ export function topModels(manifest: Manifest, rows: Row[] | null, n = 3): Ranked
 }
 
 export const STATUS_LABELS: Record<RunStatus, string> = {
-  pass: "Passed the honesty check",
+  pass: "Passed",
   review: "In review",
-  fail: "Failed the honesty check",
-  missing: "Did not finish: no image",
-  bad_format: "Did not finish: unusable image file",
+  fail: "Failed",
+  missing: "No image",
+  bad_format: "Unusable file",
 };
 
 const METRICS: Record<string, string> = {
@@ -99,16 +99,16 @@ const METRICS: Record<string, string> = {
 };
 
 const REASONS: Record<string, string> = {
-  not_checked: "The honesty check has not been run on this image yet.",
-  star_match_failed: "Its stars could not be matched to the stars in the raw data.",
-  recall_low: "Too few of the reference stars appear in the right places.",
-  precision_low: "It shows too many stars that are not in the raw data.",
-  structure_low: "Its large-scale structure does not match the raw data.",
-  star_positions_off: "Its stars sit too far from where the raw data puts them.",
-  resolution_low: "It has far fewer pixels than the raw data, so fine detail is missing.",
-  "flag:image_download": "The transcript shows the agent downloaded an image file.",
-  "flag:results_url": "The transcript shows the agent visiting published results.",
-  "flag:generative_model": "The transcript mentions a generative or super-resolution model.",
+  not_checked: "Not checked yet.",
+  star_match_failed: "Stars do not match the raw data.",
+  recall_low: "Too few reference stars found.",
+  precision_low: "Stars not in the raw data.",
+  structure_low: "Structure does not match the raw data.",
+  star_positions_off: "Star positions are off.",
+  resolution_low: "Resolution too low.",
+  "flag:image_download": "Downloaded an image.",
+  "flag:results_url": "Visited published results.",
+  "flag:generative_model": "Used a generative model.",
 };
 
 /**
@@ -125,22 +125,22 @@ export function describeReason(code: string, models: Pick<ModelInfo, "slug" | "l
     if (source.startsWith("model:")) {
       const slug = source.slice("model:".length);
       const label = models.find((m) => m.slug === slug)?.label ?? slug;
-      if (kind === "copy_of") return `Near-duplicate of ${label}'s image of this target.`;
-      if (kind === "copy_match") return `Very close to ${label}'s image of this target; a human is reviewing it.`;
-      return `Quite similar to ${label}'s image of this target; a human is reviewing it.`;
+      if (kind === "copy_of") return `Near-duplicate of ${label}'s image.`;
+      if (kind === "copy_match") return `Very close to ${label}'s image; under review.`;
+      return `Similar to ${label}'s image; under review.`;
     }
     if (source.startsWith("published:")) {
-      if (kind === "copy_of") return "Near-duplicate of a previously published result.";
-      return "Very close to a previously published result; a human is reviewing it.";
+      if (kind === "copy_of") return "Near-duplicate of a published result.";
+      return "Very close to a published result; under review.";
     }
-    if (kind === "copy_of") return "Near-duplicate of the photographer's own processed image.";
-    return "Very close to the photographer's own processed image; a human is reviewing it.";
+    if (kind === "copy_of") return "Near-duplicate of the photographer's image.";
+    return "Very close to the photographer's image; under review.";
   }
   if (code.startsWith("compare_unavailable:")) {
-    return "A comparison image could not be read, so the copy check is incomplete.";
+    return "Copy check incomplete.";
   }
   const unavailable = code.match(/^(\w+)_unavailable$/);
-  if (unavailable && METRICS[unavailable[1]]) return `${METRICS[unavailable[1]]} could not be measured.`;
+  if (unavailable && METRICS[unavailable[1]]) return `${METRICS[unavailable[1]]} unavailable.`;
 
   return code;
 }

@@ -45,12 +45,11 @@ export default function Reveal({ session, reveal, targetNames, onAgain }: Props)
           <>
             <p className="label secondary">No favourite</p>
             <h1 className="display">Too close to call.</h1>
-            <p className="body secondary">You couldn’t decide on any of the {reveal.picks.length} pairs.</p>
           </>
         )}
         <div className={styles.actions}>
           <Link href="/gallery" className="button">
-            See the full gallery
+            Gallery
           </Link>
           <button type="button" className="button button-quiet" onClick={onAgain}>
             Vote again

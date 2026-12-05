@@ -28,7 +28,7 @@ describe("galleryTargets", () => {
     expect(california.images[0]).toMatchObject({
       model: "claude-opus-5-5-medium",
       lab: "Anthropic",
-      statusLabel: "Passed the honesty check",
+      statusLabel: "Passed",
       src: "/media/runs/claude-opus-5-5-medium/california/final.webp",
       width: 1600,
       height: 852,

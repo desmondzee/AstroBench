@@ -66,17 +66,8 @@ export default async function Home() {
             </Link>
           </>
         ) : (
-          <p className="body secondary">Voting just opened. The leaderboard fills in as votes come in.</p>
+          <p className="body secondary">Voting just opened.</p>
         )}
-      </section>
-
-      <section className={`${styles.about} container`}>
-        <p className="body measure">
-          Every agent received the same unprocessed frames from a backyard telescope and the same written
-          brief. Each one calibrated, stacked and processed them into a finished photo on its own. You see
-          two results side by side with the names hidden and pick the one you would rather look at. After
-          eight picks, we show you who made them and open the gallery. <Link href="/about">How it works</Link>
-        </p>
       </section>
     </>
   );

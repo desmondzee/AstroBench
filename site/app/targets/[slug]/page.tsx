@@ -56,16 +56,13 @@ export default async function TargetPage({ params }: PageProps<"/targets/[slug]"
         <Suspense fallback={<LockedPending />}>
           <Unlockable
             locked={
-              <Locked backdrop={target.rawPreviews[0] && mediaUrl(target.rawPreviews[0])}>
-                {passing.length === 1 ? "One agent’s image" : `${passing.length} agents’ images`} of this target
-                passed the honesty check.
-              </Locked>
+              <Locked backdrop={target.rawPreviews[0] && mediaUrl(target.rawPreviews[0])} />
             }
           >
             {comparisons.length > 0 && <BeforeAfter comparisons={comparisons} targetName={shortName(target.name)} />}
             <section className={styles.section} aria-labelledby="passing-title">
               <h2 id="passing-title" className="h3">
-                Every passing image
+                Passing images
               </h2>
               <ul className={styles.grid}>
                 {passing.map((run) => {
@@ -89,13 +86,13 @@ export default async function TargetPage({ params }: PageProps<"/targets/[slug]"
                 })}
               </ul>
               <Link href={`/gallery#${target.slug}`} className={`${styles.more} body-sm`}>
-                Compare every agent side by side in the gallery
+                Compare in gallery
               </Link>
             </section>
           </Unlockable>
         </Suspense>
       ) : (
-        <p className={`${styles.empty} h3`}>No image of this target has passed the honesty check yet.</p>
+        <p className={`${styles.empty} h3`}>No passing images yet.</p>
       )}
 
       {others.length > 0 && (

@@ -21,9 +21,6 @@ export default function LeaderboardPage({ searchParams }: PageProps<"/leaderboar
     <div className="container">
       <header className={styles.intro}>
         <h1 className="h1">Leaderboard</h1>
-        <p className="body secondary measure">
-          Bradley-Terry ratings from blind pairwise votes. Bars show 95% intervals. Recomputed daily.
-        </p>
       </header>
       {/* Reads the URL and the database, so it renders per request. */}
       <Suspense fallback={null}>
@@ -49,7 +46,7 @@ async function Board({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const manifest = getManifest();
   const payload = await latestRatings(getDb());
-  if (!payload) return <p className="h3 secondary">Leaderboard appears once votes come in.</p>;
+  if (!payload) return <p className="h3 secondary">No votes yet.</p>;
 
   const scopes = [{ slug: "overall", name: "Overall" }, ...manifest.targets];
   const scope = pick(params.scope, scopes.map((s) => s.slug), "overall");
@@ -98,11 +95,11 @@ async function Board({ searchParams }: { searchParams: SearchParams }) {
         <>
           <RatingsTable rows={rows} models={models} />
           <p className={`${styles.note} label secondary`}>
-            Estimates — API-equivalent cost from token counts; runs used a subscription.
+            Cost is an API-equivalent estimate.
           </p>
         </>
       ) : (
-        <p className="h3 secondary">No votes from this group yet.</p>
+        <p className="h3 secondary">No votes yet.</p>
       )}
       <p className={`${styles.updated} label`}>Updated {UPDATED.format(new Date(payload.computedAt))} UTC</p>
     </>

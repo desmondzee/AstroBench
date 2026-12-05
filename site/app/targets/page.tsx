@@ -28,10 +28,6 @@ export default async function TargetsPage() {
     <div className="container">
       <header className={styles.intro}>
         <h1 className="h1">Targets</h1>
-        <p className="body secondary measure">
-          {manifest.targets.length} deep-sky objects, each shot from a backyard rig. Every agent got the
-          same raw frames for each one.
-        </p>
       </header>
 
       <ul className={styles.targets}>
@@ -45,9 +41,8 @@ export default async function TargetsPage() {
                   {cover && <img src={mediaUrl(cover)} alt="" loading="lazy" decoding="async" />}
                 </div>
                 <h2 className="h3">{shortName(target.name)}</h2>
-                <p className="body-sm secondary">{target.description}</p>
                 <p className="label secondary">
-                  {passing.length === 1 ? "1 passing image" : `${passing.length} passing images`}
+                  {passing.length === 1 ? "1 passing" : `${passing.length} passing`}
                 </p>
               </Link>
             </li>

@@ -113,11 +113,6 @@ export default function BeforeAfter({ comparisons, targetName }: { comparisons: 
           aria-valuetext={`${Math.round(split)}% raw`}
         />
       </div>
-
-      <p className="label secondary">
-        Left of the line: one raw frame, auto-stretched. Right: {current.label}&rsquo;s finished image. Drag
-        to compare.
-      </p>
     </section>
   );
 }

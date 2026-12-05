@@ -202,10 +202,9 @@ describe("once unlocked", () => {
       "/media/runs/claude-opus-5-5-medium/eagle/final.webp",
       "/media/runs/gpt-6-2-sol-medium/eagle/final.webp",
     ]);
-    for (const text of ["Claude Opus 5.5", "Kimi K3.1 Pro", "Failed the honesty check", "In review", "No image"]) {
+    for (const text of ["Claude Opus 5.5", "Kimi K3.1 Pro", "Failed", "In review", "No image"]) {
       expect(html).toContain(text);
     }
-    expect(html).toContain("Your picks from your last round are marked.");
     const badges = [...html.matchAll(/Your pick(?!s)/g)].map((m) => m.index);
     expect(badges).toHaveLength(1);
     const tile = html.slice(html.lastIndexOf("<li", badges[0]), badges[0]);

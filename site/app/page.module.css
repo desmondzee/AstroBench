@@ -51,18 +51,6 @@
   color: var(--color-primary);
 }
 
-.about {
-  padding-top: var(--section);
-  color: var(--color-secondary);
-}
-
-.about a {
-  color: var(--color-primary);
-  text-decoration: underline;
-  text-decoration-color: var(--color-border);
-  text-underline-offset: 0.3em;
-}
-
 @media (min-width: 48rem) {
   .strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));

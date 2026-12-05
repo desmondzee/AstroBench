@@ -57,12 +57,6 @@
   color: var(--color-secondary);
 }
 
-.factsNote {
-  margin-top: calc(var(--spacing) * 6);
-  max-width: var(--measure);
-  color: var(--color-faint);
-}
-
 .section {
   display: flex;
   flex-direction: column;

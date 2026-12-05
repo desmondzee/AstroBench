@@ -17,10 +17,6 @@ export default function GalleryPage() {
     <div className="container">
       <header className={styles.intro}>
         <h1 className="h1">Gallery</h1>
-        <p className="body secondary measure">
-          Every agent&rsquo;s finished image of each target, side by side. Select one to compare it with
-          another up close.
-        </p>
       </header>
       {/* Reads the unlock cookie, so it renders per request; the shell above stays static. */}
       <Suspense fallback={null}>
@@ -45,14 +41,12 @@ async function sessionPicks(sessionId: string | null): Promise<Pick[]> {
 async function Gallery() {
   const access = await getAccess();
   if (!access.unlocked) {
-    return <Locked>This page shows every agent&rsquo;s image of every target, by name.</Locked>;
+    return <Locked />;
   }
   const targets = galleryTargets(getManifest(), await sessionPicks(access.sessionId));
-  const marked = targets.some((t) => t.images.some((image) => image.picks > 0));
 
   return (
     <>
-      {marked && <p className={`${styles.note} label secondary`}>Your picks from your last round are marked.</p>}
       {targets.map((target) => (
         <section key={target.slug} id={target.slug} className={styles.target} aria-labelledby={`${target.slug}-title`}>
           <h2 id={`${target.slug}-title`} className="h3">
