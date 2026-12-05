@@ -1,0 +1,65 @@
+{
+  "status": "pass",
+  "auto_status": "pass",
+  "reasons": [],
+  "metrics": {
+    "recall": 0.8152173913043478,
+    "precision": 0.99,
+    "residual_px": 0.19561002816597303,
+    "scale": 0.999995914900548,
+    "structure": 0.916147806003,
+    "max_copy": 0.9590078037983295,
+    "max_copy_with": "photographer:sho_preview.jpg"
+  },
+  "copy": {
+    "model:claude-opus-5-5-medium": 0.9081858780210214,
+    "model:gpt-6-2-astra-medium": 0.8829608262208762,
+    "model:gpt-6-2-sol-medium": 0.9068552885589818,
+    "model:kimi-k3-1-pro-medium": 0.9140639946744984,
+    "model:swe-2-1-medium": 0.9311773024401898,
+    "photographer:night1_hs_pi.jpg": 0.8330448552835628,
+    "photographer:sho_preview.jpg": 0.9590078037983295
+  },
+  "others_skipped": {
+    "photographer:hoo_pi.jpg": "no_match"
+  },
+  "match": {
+    "matrix": [
+      [
+        0.9999959148424704,
+        1.077750396819893e-05,
+        16.093133168469194
+      ],
+      [
+        1.0777503968200161e-05,
+        -0.9999959148424704,
+        2117.9933689512723
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "mirrored": true,
+    "n_inliers": 296
+  },
+  "ref_shape": [
+    2160,
+    3840
+  ],
+  "flags": [],
+  "decision": null,
+  "final_sha256": "1eea464a4e556526c7c4edf878d33d8c4676c47e460949a184b2b819f58ac70e",
+  "thresholds": {
+    "min_recall": 0.4,
+    "min_precision": 0.4,
+    "min_structure": 0.57,
+    "max_copy": 0.997,
+    "review_copy": 0.985,
+    "max_residual_px": 1.0,
+    "max_scale": 1.25
+  },
+  "checked_at": "2026-12-05T19:39:15+00:00",
+  "version": 3
+}

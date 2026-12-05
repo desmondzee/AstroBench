@@ -1,0 +1,70 @@
+{
+  "model_slug": "gemini-4-neon-medium",
+  "cli_model": "gemini-4-neon-medium",
+  "extra_args": [],
+  "harness": "antigravity-cli",
+  "cli_version": "1.5.25",
+  "image": "astrobench-agy:latest",
+  "started_at": "2026-12-05T13:51:35.117967+00:00",
+  "ended_at": "2026-12-05T14:11:21.740789+00:00",
+  "exit_status": "complete",
+  "active_s": 1184.0642787610414,
+  "pauses": [],
+  "nudges": 0,
+  "infra_retries": 0,
+  "usage": {
+    "input_tokens": 4112543,
+    "output_tokens": 78079,
+    "cached_tokens": 3924700,
+    "credits": null
+  },
+  "prices_per_mtok": {
+    "input": null,
+    "cached_input": null,
+    "output": null
+  },
+  "est_cost_usd": null,
+  "targets": {
+    "california": {
+      "status": "ok",
+      "detail": "16-bit RGB 3743x1936",
+      "skipped_intermediates": []
+    },
+    "eagle": {
+      "status": "ok",
+      "detail": "16-bit RGB 3241x1890",
+      "skipped_intermediates": []
+    },
+    "pleiades": {
+      "status": "ok",
+      "detail": "16-bit RGB 3712x2023",
+      "skipped_intermediates": []
+    },
+    "m82": {
+      "status": "ok",
+      "detail": "16-bit RGB 3843x2717",
+      "skipped_intermediates": []
+    },
+    "ring": {
+      "status": "ok",
+      "detail": "16-bit RGB 3669x2016",
+      "skipped_intermediates": []
+    }
+  },
+  "dataset": {
+    "repo": "akoniti/astrobench",
+    "revision": "a0dc1446a370423822169906909115cb4efc54cc"
+  },
+  "attempts": [
+    {
+      "action": "initial",
+      "exit_code": 0,
+      "kind": "ok",
+      "elapsed_s": 1184.0642787610414,
+      "timed_out": false
+    }
+  ],
+  "previous_attempts": [],
+  "safety_cap_s": 36000.0,
+  "workspace": "gemini-4-neon-medium-20261205-135135"
+}
